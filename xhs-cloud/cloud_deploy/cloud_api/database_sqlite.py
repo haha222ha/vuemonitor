@@ -305,12 +305,24 @@ def get_member_session_slot(user_id: int, device_type: str) -> dict | None:
     return sessions.get(device_type)
 
 
-def bind_member_session(user_id: int, device_id: str, device_label: str = "") -> int:
+def bind_member_session(
+    user_id: int,
+    device_id: str,
+    device_label: str = "",
+    *,
+    force_rotate: bool = True,
+    exclusive: bool = True,
+) -> int:
+    """绑定会员会话（与 database_pg 同口径：登录强制单人在线）。"""
     dtype, did = _parse_device_slot(device_id)
     current = get_member_session_slot(user_id, dtype) or {}
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     label = (device_label or "").strip()[:64]
-    if current.get("device_id") == did and int(current.get("session_version") or 0) > 0:
+    if (
+        not force_rotate
+        and current.get("device_id") == did
+        and int(current.get("session_version") or 0) > 0
+    ):
         conn = _conn()
         c = conn.cursor()
         c.execute(
@@ -321,11 +333,18 @@ def bind_member_session(user_id: int, device_id: str, device_label: str = "") ->
         conn.close()
         return int(current["session_version"])
     new_sv = int(current.get("session_version") or 0) + 1
+    other = "pc" if dtype == "web" else "web"
+    exclusive_sql = (
+        f", {other}_session_version = COALESCE({other}_session_version, 0) + 1"
+        if exclusive
+        else ""
+    )
     conn = _conn()
     c = conn.cursor()
     c.execute(
         f"""UPDATE users SET {dtype}_device_id=?, {dtype}_session_version=?,
                {dtype}_device_label=?, {dtype}_bound_at=?
+               {exclusive_sql}
            WHERE id=?""",
         (did, new_sv, label, now, user_id),
     )

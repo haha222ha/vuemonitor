@@ -193,10 +193,10 @@ def current_user(
 def _device_kick_message(device_id: str) -> str:
     did = db.normalize_device_id(device_id)
     if did.startswith("pc:"):
-        return "账号已在其他电脑登录，当前会话已失效"
+        return "该账号已在别处登录（同一授权码同时仅允许一人在线），当前电脑会话已失效"
     if did.startswith("web:"):
-        return "账号已在其他浏览器登录，当前会话已失效"
-    return "账号已在其他设备登录，当前会话已失效"
+        return "该账号已在别处登录（同一授权码同时仅允许一人在线），当前浏览器会话已失效"
+    return "该账号已在别处登录（同一授权码同时仅允许一人在线），当前会话已失效"
 
 
 def user_from_token(token: str) -> dict:
@@ -237,8 +237,15 @@ def issue_member_token(
     device_id: str,
     device_label: str = "",
 ) -> str:
+    """签发会员 JWT：每次登录强制轮换会话，挤掉同账号其它在线端。"""
     try:
-        sv = db.bind_member_session(user_id, device_id, device_label)
+        sv = db.bind_member_session(
+            user_id,
+            device_id,
+            device_label,
+            force_rotate=True,
+            exclusive=True,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     did = db.normalize_device_id(device_id)

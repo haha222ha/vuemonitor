@@ -698,11 +698,29 @@ def get_member_session_slot(user_id: int, device_type: str) -> dict | None:
     return sessions.get(device_type)
 
 
-def bind_member_session(user_id: int, device_id: str, device_label: str = "") -> int:
+def bind_member_session(
+    user_id: int,
+    device_id: str,
+    device_label: str = "",
+    *,
+    force_rotate: bool = True,
+    exclusive: bool = True,
+) -> int:
+    """绑定会员会话。
+
+    - 默认 force_rotate=True：每次登录都抬升 session_version，旧 JWT 立刻失效
+      （同授权码/同账号同时只保留最新一次登录）。
+    - exclusive=True：顺带抬升另一设备槽（pc↔web）的 version，禁止 PC+网页并行在线。
+    - force_rotate=False 且同设备：仅刷新标签/时间，不踢自己（保留给非登录场景）。
+    """
     dtype, did = _parse_device_slot(device_id)
     current = get_member_session_slot(user_id, dtype) or {}
     label = (device_label or "").strip()[:64]
-    if current.get("device_id") == did and int(current.get("session_version") or 0) > 0:
+    if (
+        not force_rotate
+        and current.get("device_id") == did
+        and int(current.get("session_version") or 0) > 0
+    ):
         conn = _conn()
         try:
             with conn.cursor() as c:
@@ -717,6 +735,12 @@ def bind_member_session(user_id: int, device_id: str, device_label: str = "") ->
             conn.close()
         return int(current["session_version"])
     new_sv = int(current.get("session_version") or 0) + 1
+    other = "pc" if dtype == "web" else "web"
+    exclusive_sql = (
+        f", {other}_session_version = COALESCE({other}_session_version, 0) + 1"
+        if exclusive
+        else ""
+    )
     conn = _conn()
     try:
         with conn.cursor() as c:
@@ -724,6 +748,7 @@ def bind_member_session(user_id: int, device_id: str, device_label: str = "") ->
             c.execute(
                 f"""UPDATE users SET {dtype}_device_id=%s, {dtype}_session_version=%s,
                        {dtype}_device_label=%s, {dtype}_bound_at=NOW()
+                       {exclusive_sql}
                    WHERE id=%s""",
                 (did, new_sv, label, user_id),
             )
