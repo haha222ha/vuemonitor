@@ -85,7 +85,24 @@ def _ui_prefix(request: Request) -> str:
 def _ops_cookie_ok(request: Request) -> bool:
     """运维一门一密（兼容旧 cookie）。"""
     got = request.cookies.get("channel_board_auth") or ""
-    return bool(got) and hmac.compare_digest(got, _token())
+    if not got:
+        return False
+    try:
+        return hmac.compare_digest(got, _token())
+    except Exception:
+        return False
+
+
+def _gate_response(request: Request, prefix: str) -> HTMLResponse:
+    """一门页：若带坏掉的会员/运维 cookie，顺手清掉，避免浏览器卡在跳转环。"""
+    resp = HTMLResponse(_gate_html(prefix), headers={**_NO_STORE, "X-Channel-Board": "1"})
+    token = (request.cookies.get("xhs_member_session") or "").strip()
+    if token and not _member_ok(request):
+        resp.delete_cookie("xhs_member_session", path="/", samesite="lax", secure=True)
+    ops = (request.cookies.get("channel_board_auth") or "").strip()
+    if ops and not _ops_cookie_ok(request):
+        resp.delete_cookie("channel_board_auth", path="/", samesite="lax")
+    return resp
 
 
 def _member_channel_allowed(user_id: int) -> bool:
@@ -1313,7 +1330,7 @@ def channel_gate(request: Request):
     p = _ui_prefix(request)
     if _cookie_ok(request):
         return RedirectResponse(url=f"{p}/hub/", status_code=302)
-    return HTMLResponse(_gate_html(p), headers={**_NO_STORE, "X-Channel-Board": "1"})
+    return _gate_response(request, p)
 
 
 @router.get("/hub", response_class=HTMLResponse)
@@ -1323,7 +1340,8 @@ def channel_gate(request: Request):
 def channel_hub(request: Request):
     p = _ui_prefix(request)
     if not _cookie_ok(request):
-        return RedirectResponse(url=f"{p}/", status_code=302)
+        # 未登录直接出一门页（200），禁止再 302 回 /，避免与 gate「已登录→/hub/」形成死循环
+        return _gate_response(request, p)
     return HTMLResponse(_hub_html(p), headers={**_NO_STORE, "X-Channel-Board": "1"})
 
 

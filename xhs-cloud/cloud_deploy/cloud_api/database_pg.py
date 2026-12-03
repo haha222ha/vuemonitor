@@ -434,6 +434,12 @@ def _init_db_on_conn(conn) -> None:
 def _migrate_legacy_columns(c) -> None:
     """旧库可能缺 status/published_at 列，补全以免 admin/stats 500。"""
     c.execute(
+        "ALTER TABLE auth_codes ADD COLUMN IF NOT EXISTS purpose VARCHAR(16) NOT NULL DEFAULT 'open'"
+    )
+    c.execute(
+        "ALTER TABLE auth_codes ADD COLUMN IF NOT EXISTS bound_username VARCHAR(64)"
+    )
+    c.execute(
         "ALTER TABLE report_archives ADD COLUMN IF NOT EXISTS status VARCHAR(16) DEFAULT 'published'"
     )
     c.execute(
@@ -1170,6 +1176,23 @@ def _normalize_code(code: str) -> str:
     return code.strip().upper().replace(" ", "").replace("-", "")
 
 
+def _normalize_code_purpose(purpose: str | None, note: str | None = None) -> str:
+    """open=首开建户；renew=仅续费，禁止新建用户。"""
+    p = str(purpose or "").strip().lower()
+    if p in ("renew", "续费", "renewal"):
+        return "renew"
+    n = str(note or "")
+    if "[renew]" in n.lower() or "续费码" in n:
+        return "renew"
+    return "open"
+
+
+def auth_code_purpose(row: dict | None) -> str:
+    if not row:
+        return "open"
+    return _normalize_code_purpose(row.get("purpose"), row.get("note"))
+
+
 def _gen_auth_code() -> str:
     return f"XHS-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
 
@@ -1336,7 +1359,9 @@ def _fetch_auth_code(c, code: str) -> dict | None:
     norm = _normalize_code(code)
     c.execute(
         """SELECT id, code, plan_code, duration_days, max_activations,
-                  current_activations, status, expires_at
+                  current_activations, status, expires_at, note,
+                  COALESCE(purpose, 'open') AS purpose,
+                  bound_username
            FROM auth_codes
            WHERE REPLACE(REPLACE(UPPER(code), '-', ''), ' ', '') = %s""",
         (norm,),
