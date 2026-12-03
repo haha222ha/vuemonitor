@@ -3,7 +3,7 @@
 """云端比货 Ledger 预热（部署后必跑，避免首次 /api/goods 卡 60s+ / 截断）。
 
 用法（云主机）:
-  cd /opt/xhs-cloud && sudo python cloud_deploy/scripts/warm_channel_ledger.py
+  cd /opt/xhs-cloud && sudo python3 cloud_deploy/scripts/warm_channel_ledger.py
 """
 from __future__ import annotations
 
