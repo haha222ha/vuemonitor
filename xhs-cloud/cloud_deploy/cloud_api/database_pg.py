@@ -1439,9 +1439,17 @@ def register_with_auth_code(username: str, password: str, code: str) -> dict:
 
 
 def login_with_auth_code(code: str) -> dict:
+    """授权码登录。
+
+    - 已激活：直接进对应会员账号
+    - 首开码未激活：自动建户（用户名=bound_username 或码本身，初始密码=码），与「授权码即账号」口径一致
+    - 续费码未激活：不建户，提示先登录原账号再续费
+    """
     code = (code or "").strip()
     if len(code) < 8:
         raise ValueError("授权码格式不正确")
+    auto_open = False
+    username = code
     conn = _conn()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
@@ -1464,10 +1472,26 @@ def login_with_auth_code(code: str) -> dict:
                 if not profile:
                     raise ValueError("账号数据异常，请联系管理员")
                 return profile
-            _validate_auth_code_row(row)
-            raise ValueError("授权码尚未开通，请购买会员完成首次开通")
+            row = _validate_auth_code_row(row)
+            if auth_code_purpose(row) == "renew":
+                raise ValueError("这是续费码，请先用账号密码登录，再在会员中心续费")
+            username = str(row.get("bound_username") or code).strip() or code
+            auto_open = True
     finally:
         conn.close()
+    if not auto_open:
+        raise ValueError("授权码尚未开通，请购买会员完成首次开通")
+    try:
+        # 首开：用户名/初始密码均为授权码（可随后在会员中心改密）
+        return register_with_auth_code(username, code, code)
+    except ValueError as e:
+        msg = str(e)
+        if "用户名已存在" in msg:
+            raise ValueError(
+                "该授权码对应账号已存在，请用「账号密码」登录"
+                "（默认用户名/密码均为授权码），或到会员中心改密后再登"
+            ) from e
+        raise
 
 
 def change_password(user_id: int, new_password: str, current_password: str | None = None) -> None:
