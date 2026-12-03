@@ -13,8 +13,9 @@ Environment=PYTHONPATH=/opt/xhs-cloud
 ExecStart=/opt/xhs-cloud/venv/bin/python -m cloud_deploy.cloud_api.main
 Restart=on-failure
 RestartSec=5
-# 三层 bundle data.js 可达 ~20MB+，upload+ingest 需 >256MB（原 256M 会 OOM → 502）
-MemoryMax=1024M
+# 小鸡已升 4G：API 提到 3G（留 OS/nginx/CF）；原 1G/1.28G 会在 Ledger+upload 时 OOM
+MemoryMax=3072M
+MemoryHigh=2800M
 
 [Install]
 WantedBy=multi-user.target
