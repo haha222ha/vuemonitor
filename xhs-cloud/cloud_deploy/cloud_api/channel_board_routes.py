@@ -1481,6 +1481,128 @@ def channel_workbench_files(request: Request, path: str = ""):
     )
 
 
+@router.get("/api/goods")
+@router.get("/channel/api/goods")
+def channel_ledger_goods_api(
+    request: Request,
+    q: str = "",
+    sort: str = "s7",
+    limit: int = 50,
+    offset: int = 0,
+    replica: str = "all",
+    sparks: int = 0,
+    scene_l2: str = "",
+    scene_l3: str = "",
+    min_delta7: int = 0,
+    fields: str = "lean",
+    only_low_ip: int = 0,
+    signal: str = "",
+    daily: int = 0,
+    min_sold: int | None = None,
+    max_sold: int | None = None,
+    min_price: float | None = None,
+    max_price: float | None = None,
+    min_gr: float | None = None,
+    min_a3: float | None = None,
+    min_fans: int | None = None,
+    max_fans: int | None = None,
+    min_shop_sales: int | None = None,
+    max_shop_sales: int | None = None,
+    match_scope: str = "goods",
+):
+    """云端底账分页：从静态 shards 出页（成熟 Ledger；禁止默认灌全量）。"""
+    if not _cookie_ok(request):
+        raise HTTPException(status_code=401, detail="未登录")
+    try:
+        from cloud_deploy.cloud_api.channel_board_ledger import query_goods_ledger
+
+        payload = query_goods_ledger(
+            q=q or "",
+            sort=sort or "s7",
+            limit=int(limit or 50),
+            offset=int(offset or 0),
+            replica=replica or "all",
+            with_sparks=bool(int(sparks or 0)),
+            warm_neighbors=False,
+            scene_l2=scene_l2 or "",
+            scene_l3=scene_l3 or "",
+            min_delta7=int(min_delta7 or 0),
+            fields=fields or "lean",
+            only_low_ip=bool(int(only_low_ip or 0)),
+            signal=signal or "",
+            daily_only=bool(int(daily or 0)),
+            min_sold=min_sold,
+            max_sold=max_sold,
+            min_price=min_price,
+            max_price=max_price,
+            min_gr=min_gr,
+            min_a3=min_a3,
+            min_fans=min_fans,
+            max_fans=max_fans,
+            min_shop_sales=min_shop_sales,
+            max_shop_sales=max_shop_sales,
+        )
+        if isinstance(payload, dict):
+            payload["match_scope"] = "goods"
+            payload["dedupe_mode"] = "title_keep_max_sold"
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=503, detail=f"看板分片未就绪: {e}") from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"ledger goods 失败: {e}") from e
+    return JSONResponse(payload, headers={**_NO_STORE, "X-Channel-Board": "1"})
+
+
+@router.get("/api/goods-children")
+@router.get("/channel/api/goods-children")
+def channel_goods_children_api(
+    request: Request,
+    parent_id: str = "",
+    limit: int = 10,
+    offset: int = 0,
+    min_sold: float | None = None,
+    max_sold: float | None = None,
+    min_delta7: int = 0,
+    hits_only: int = 0,
+):
+    """设计包39：多规格展开已废止；保留路由兼容，恒返回空。"""
+    if not _cookie_ok(request):
+        raise HTTPException(status_code=401, detail="未登录")
+    payload = {
+        "ok": True,
+        "parent_id": parent_id or "",
+        "items": [],
+        "total": 0,
+        "limit": int(limit or 10),
+        "offset": int(offset or 0),
+        "disabled": True,
+        "note": "设计包39 · 同标题只留最高销 · 无展开",
+    }
+    return JSONResponse(payload, headers={**_NO_STORE, "X-Channel-Board": "1"})
+
+
+@router.get("/api/goods-spark")
+@router.get("/channel/api/goods-spark")
+def channel_ledger_goods_spark_api(
+    request: Request,
+    ids: str = "",
+    days: int = 120,
+):
+    """可见行短名单曲线；禁止前端触发全库 sparks 下载。"""
+    if not _cookie_ok(request):
+        raise HTTPException(status_code=401, detail="未登录")
+    id_list = [x.strip() for x in str(ids or "").split(",") if x.strip()]
+    try:
+        from cloud_deploy.cloud_api.channel_board_ledger import goods_spark_ledger
+
+        payload = goods_spark_ledger(ids=id_list, days=int(days or 120))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=503, detail=f"sparks 分片未就绪: {e}") from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"ledger spark 失败: {e}") from e
+    return JSONResponse(payload, headers={**_NO_STORE, "X-Channel-Board": "1"})
+
+
+@router.get("/api/vertical-niche")
 @router.get("/channel/api/vertical-niche")
 def channel_vertical_niche_api(
     request: Request,
