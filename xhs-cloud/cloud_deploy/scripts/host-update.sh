@@ -31,7 +31,7 @@ fail() { echo -e "  ${RED}✗${NC} $1"; exit 1; }
 
 echo ""
 echo "  ========================================"
-echo "  |   XHS Monitor 云端更新 (2G 优化)     |"
+echo "  |   XHS Monitor 云端更新 (4G / MemoryMax) |"
 echo "  ========================================"
 echo "  目录: $ROOT"
 echo ""
@@ -98,7 +98,17 @@ log "systemd"
 if [ -d "$ROOT/cloud_deploy/systemd" ]; then
   sudo cp "$ROOT/cloud_deploy/systemd/"*.service /etc/systemd/system/ 2>/dev/null || true
   sudo cp "$ROOT/cloud_deploy/systemd/"*.timer /etc/systemd/system/ 2>/dev/null || true
+  # drop-in（如 MemoryMax=3072M）必须一并同步；旧主机 1280M drop-in 会盖过 unit
+  for drop_dir in "$ROOT/cloud_deploy/systemd/"*.service.d; do
+    [ -d "$drop_dir" ] || continue
+    name="$(basename "$drop_dir")"
+    sudo mkdir -p "/etc/systemd/system/$name"
+    sudo cp -a "$drop_dir/." "/etc/systemd/system/$name/" 2>/dev/null || true
+  done
   sudo systemctl daemon-reload
+  # 验收：API 内存上限（4G 小鸡期望 ≥3072M）
+  mem_max="$(systemctl show xhs-cloud-api -p MemoryMax --value 2>/dev/null || true)"
+  log "xhs-cloud-api MemoryMax=${mem_max:-unknown}"
 fi
 
 # daemon 已启用但日报 timer 未开时自动修复（常见：只装了 daemon 没跑 enable_pure_online）
