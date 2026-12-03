@@ -82,6 +82,21 @@ def _ui_prefix(request: Request) -> str:
     return "" if _is_channel_host(request) else "/channel"
 
 
+def _trailing_slash_redirect(request: Request, prefix: str, leaf: str) -> RedirectResponse | None:
+    """仅「无尾斜杠」时 302 到带斜杠；已是 /leaf/ 则不跳，避免 /board/→/board/ 自指死循环。"""
+    raw = request.url.path or ""
+    bases = {f"{prefix}/{leaf}", f"/{leaf}", f"/channel/{leaf}"}
+    if raw.rstrip("/") not in bases:
+        return None
+    if raw.endswith("/"):
+        return None
+    dest = f"{prefix}/{leaf}/" if prefix else f"/{leaf}/"
+    q = request.url.query
+    if q:
+        dest = f"{dest}?{q}"
+    return RedirectResponse(url=dest, status_code=302)
+
+
 def _ops_cookie_ok(request: Request) -> bool:
     """运维一门一密（兼容旧 cookie）。"""
     got = request.cookies.get("channel_board_auth") or ""
@@ -1388,9 +1403,9 @@ def channel_board_files(request: Request, path: str = ""):
     p = _ui_prefix(request)
     if not _cookie_ok(request):
         return RedirectResponse(url=f"{p}/", status_code=302)
-    path_l = (request.url.path or "").rstrip("/")
-    if path_l in (f"{p}/board", "/board", "/channel/board") and not (path or "").strip():
-        return RedirectResponse(url=f"{p}/board/", status_code=302)
+    slash = _trailing_slash_redirect(request, p, "board")
+    if slash is not None:
+        return slash
     root = os.path.join(_boards_root(), "latest")
     if not os.path.isdir(root):
         return HTMLResponse(
@@ -1442,9 +1457,9 @@ def channel_workbench_files(request: Request, path: str = ""):
     p = _ui_prefix(request)
     if not _cookie_ok(request):
         return RedirectResponse(url=f"{p}/", status_code=302)
-    path_l = (request.url.path or "").rstrip("/")
-    if path_l in (f"{p}/workbench", "/workbench", "/channel/workbench") and not (path or "").strip():
-        return RedirectResponse(url=f"{p}/workbench/", status_code=302)
+    slash = _trailing_slash_redirect(request, p, "workbench")
+    if slash is not None:
+        return slash
     root = os.path.join(_workbench_root(), "latest")
     if not os.path.isdir(root):
         return HTMLResponse(
@@ -2207,9 +2222,9 @@ def channel_cycle_report_files(request: Request, path: str = ""):
     p = _ui_prefix(request)
     if not _cookie_ok(request):
         return RedirectResponse(url=f"{p}/", status_code=302)
-    path_l = (request.url.path or "").rstrip("/")
-    if path_l in (f"{p}/report", "/report", "/channel/report") and not (path or "").strip():
-        return RedirectResponse(url=f"{p}/report/", status_code=302)
+    slash = _trailing_slash_redirect(request, p, "report")
+    if slash is not None:
+        return slash
 
     rel = (path or "").strip().lstrip("/")
     embed = (request.query_params.get("embed") or "") == "1"
