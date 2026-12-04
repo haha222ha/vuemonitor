@@ -1781,6 +1781,132 @@ def sync_listing_result(body: ListingResultBody, _: None = Depends(verify_sync_k
     )
 
 
+# ---- Web 回填三机分布式（领单 + zip 回填）----
+
+
+class WebBfEnqueueBody(BaseModel):
+    goods_ids: list[str] = Field(default_factory=list)
+    batch_id: str = ""
+    scheme: str = "1x3"
+    workers: int = 3
+    rotate_every: int = 0
+    queue_mode: str = "mixed"
+    ttl_sec: int = 7200
+    note: str = ""
+
+
+class WebBfClaimBody(BaseModel):
+    worker_id: str = "worker"
+    batch_id: str = ""
+    ttl_sec: int | None = None
+
+
+class WebBfAckBody(BaseModel):
+    result_id: str
+    ok: bool = True
+    note: str = ""
+
+
+@app.get("/api/v1/sync/web-bf-status")
+@app.get("/api/v1/sync/web-bf-queue")
+def sync_web_bf_status(_: None = Depends(verify_sync_key)):
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.status_summary()
+
+
+@app.post("/api/v1/sync/web-bf-enqueue")
+def sync_web_bf_enqueue(body: WebBfEnqueueBody, _: None = Depends(verify_sync_key)):
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.enqueue_batch(
+        body.goods_ids,
+        batch_id=body.batch_id or None,
+        scheme=body.scheme,
+        workers=body.workers,
+        rotate_every=body.rotate_every,
+        queue_mode=body.queue_mode,
+        ttl_sec=body.ttl_sec,
+        note=body.note,
+    )
+
+
+@app.post("/api/v1/sync/web-bf-claim")
+def sync_web_bf_claim(body: WebBfClaimBody, _: None = Depends(verify_sync_key)):
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.claim_batch(
+        body.worker_id,
+        batch_id=body.batch_id or None,
+        ttl_sec=body.ttl_sec,
+    )
+
+
+@app.post("/api/v1/sync/web-bf-result-upload")
+async def sync_web_bf_result_upload(
+    file: UploadFile = File(...),
+    worker_id: str = "",
+    _: None = Depends(verify_sync_key),
+):
+    """从机上传结果 zip（manifest.json + rows.jsonl）。"""
+    import shutil
+    import tempfile
+
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    filename = os.path.basename(file.filename or "web-bf-result.zip")
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="仅支持 zip")
+
+    tmp_dir = tempfile.mkdtemp(prefix="xhs-web-bf-")
+    zip_path = os.path.join(tmp_dir, filename)
+    try:
+        with open(zip_path, "wb") as out:
+            shutil.copyfileobj(file.file, out)
+        with open(zip_path, "rb") as f:
+            raw = f.read()
+        result = wbf.save_result_zip(
+            raw, filename=filename, worker_id=worker_id or ""
+        )
+        if not result.get("ok"):
+            raise HTTPException(status_code=400, detail=result.get("error") or "upload_failed")
+        return result
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@app.get("/api/v1/sync/web-bf-result-list")
+def sync_web_bf_result_list(
+    status: str = "pending",
+    limit: int = 50,
+    _: None = Depends(verify_sync_key),
+):
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.list_results(status=status, limit=limit)
+
+
+@app.get("/api/v1/sync/web-bf-result-pull")
+def sync_web_bf_result_pull(result_id: str, _: None = Depends(verify_sync_key)):
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    path = wbf.result_zip_path(result_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="result_not_found")
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename=f"{result_id}.zip",
+    )
+
+
+@app.post("/api/v1/sync/web-bf-result-ack")
+def sync_web_bf_result_ack(body: WebBfAckBody, _: None = Depends(verify_sync_key)):
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.ack_result(body.result_id, ok=body.ok, note=body.note)
+
+
 def _agent_task_password() -> str:
     return (
         os.environ.get("XHS_AGENT_TASK_PASSWORD")

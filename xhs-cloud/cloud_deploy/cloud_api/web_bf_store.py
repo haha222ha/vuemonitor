@@ -1,0 +1,403 @@
+# -*- coding: utf-8 -*-
+"""云端 Web 店铺回填分布式队列（自用三机：enqueue / claim / result zip）。
+
+对齐 main.py 路由：
+  status_summary / enqueue_batch / claim_batch /
+  save_result_zip / list_results / result_zip_path / ack_result
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import threading
+import time
+import uuid
+import zipfile
+from typing import Any
+
+from cloud_deploy.cloud_api.config import get_settings
+
+_lock = threading.RLock()
+
+
+def _root() -> str:
+    return os.path.join(get_settings().xhs_data_dir, "web_bf")
+
+
+def _queue_path() -> str:
+    return os.path.join(_root(), "queue.json")
+
+
+def _results_dir() -> str:
+    return os.path.join(_root(), "results")
+
+
+def _results_index_path() -> str:
+    return os.path.join(_root(), "results_index.json")
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _empty_queue() -> dict[str, Any]:
+    return {"version": 1, "updated_at": "", "batches": {}}
+
+
+def _empty_index() -> dict[str, Any]:
+    return {"version": 1, "updated_at": "", "results": {}}
+
+
+def _load_json(path: str, empty: dict[str, Any]) -> dict[str, Any]:
+    if not os.path.isfile(path):
+        return dict(empty)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return dict(empty)
+        return data
+    except Exception:
+        return dict(empty)
+
+
+def _save_json(path: str, data: dict[str, Any]) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data["updated_at"] = _now()
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def _expire_stale(batches: dict[str, Any]) -> int:
+    n = 0
+    now_ts = time.time()
+    for _bid, row in list(batches.items()):
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("status") or "") != "claimed":
+            continue
+        exp = float(row.get("expires_ts") or 0)
+        if exp and now_ts > exp:
+            row["status"] = "pending"
+            row["claimed_by"] = ""
+            row["claimed_at"] = ""
+            row["expires_at"] = ""
+            row["expires_ts"] = 0
+            row["requeued_at"] = _now()
+            n += 1
+    return n
+
+
+def status_summary() -> dict[str, Any]:
+    with _lock:
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        _expire_stale(batches)
+        counts = {"pending": 0, "claimed": 0, "done": 0, "other": 0}
+        for b in batches.values():
+            if not isinstance(b, dict):
+                continue
+            st = str(b.get("status") or "other")
+            counts[st if st in counts else "other"] += 1
+        idx = _load_json(_results_index_path(), _empty_index())
+        res_counts = {"pending": 0, "imported": 0, "import_failed": 0, "other": 0}
+        for r in (idx.get("results") or {}).values():
+            if not isinstance(r, dict):
+                continue
+            st = str(r.get("status") or "other")
+            # normalize pending_import → pending for summary
+            if st == "pending_import":
+                st = "pending"
+            res_counts[st if st in res_counts else "other"] += 1
+        _save_json(_queue_path(), q)
+        return {
+            "ok": True,
+            "updated_at": q.get("updated_at") or "",
+            "queue": counts,
+            "results": res_counts,
+            "batch_n": len(batches),
+        }
+
+
+def enqueue_batch(
+    goods_ids: list[str],
+    *,
+    batch_id: str | None = None,
+    scheme: str = "1x3",
+    workers: int = 3,
+    rotate_every: int = 0,
+    queue_mode: str = "mixed",
+    ttl_sec: int = 7200,
+    note: str = "",
+) -> dict[str, Any]:
+    ids: list[str] = []
+    seen: set[str] = set()
+    for g in goods_ids or []:
+        gid = str(g or "").strip()
+        if not gid or gid in seen:
+            continue
+        seen.add(gid)
+        ids.append(gid)
+    if not ids:
+        return {"ok": False, "error": "empty_goods_ids"}
+
+    bid = str(batch_id or "").strip() or (
+        f"wbf-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    )
+    with _lock:
+        os.makedirs(_root(), exist_ok=True)
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        prev = batches.get(bid)
+        if isinstance(prev, dict) and str(prev.get("status") or "") in (
+            "pending",
+            "claimed",
+        ):
+            return {"ok": False, "error": "batch_exists", "batch_id": bid}
+        batches[bid] = {
+            "batch_id": bid,
+            "status": "pending",
+            "scheme": str(scheme or "1x3"),
+            "workers": int(workers or 3),
+            "rotate_every": int(rotate_every or 0),
+            "queue_mode": str(queue_mode or "mixed"),
+            "ttl_sec": int(ttl_sec or 7200),
+            "goods_ids": ids,
+            "n": len(ids),
+            "created_at": _now(),
+            "claimed_by": "",
+            "claimed_at": "",
+            "expires_at": "",
+            "expires_ts": 0,
+            "note": str(note or "")[:300],
+        }
+        q["batches"] = batches
+        _save_json(_queue_path(), q)
+    return {
+        "ok": True,
+        "batch_id": bid,
+        "n": len(ids),
+        "scheme": scheme,
+        "workers": int(workers or 3),
+    }
+
+
+def claim_batch(
+    worker_id: str,
+    *,
+    batch_id: str | None = None,
+    ttl_sec: int | None = None,
+) -> dict[str, Any]:
+    wid = str(worker_id or "").strip() or "worker"
+    want = str(batch_id or "").strip()
+    with _lock:
+        os.makedirs(_root(), exist_ok=True)
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        _expire_stale(batches)
+
+        picked = None
+        if want:
+            row = batches.get(want)
+            if isinstance(row, dict) and str(row.get("status") or "") == "pending":
+                picked = (want, row)
+        if picked is None:
+            pending = [
+                (str(b.get("created_at") or ""), bid, b)
+                for bid, b in batches.items()
+                if isinstance(b, dict) and str(b.get("status") or "") == "pending"
+            ]
+            pending.sort(key=lambda x: x[0])
+            if pending:
+                _c, bid, row = pending[0]
+                picked = (bid, row)
+
+        if picked is None:
+            _save_json(_queue_path(), q)
+            return {"ok": True, "claimed": 0, "batch": None}
+
+        bid, row = picked
+        ttl = int(ttl_sec if ttl_sec is not None else (row.get("ttl_sec") or 7200))
+        exp_ts = time.time() + max(300, ttl)
+        row["status"] = "claimed"
+        row["claimed_by"] = wid
+        row["claimed_at"] = _now()
+        row["expires_ts"] = exp_ts
+        row["expires_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp_ts))
+        batches[bid] = row
+        q["batches"] = batches
+        _save_json(_queue_path(), q)
+        return {
+            "ok": True,
+            "claimed": 1,
+            "batch": {
+                "batch_id": bid,
+                "goods_ids": list(row.get("goods_ids") or []),
+                "scheme": row.get("scheme") or "1x3",
+                "workers": int(row.get("workers") or 3),
+                "rotate_every": int(row.get("rotate_every") or 0),
+                "queue_mode": row.get("queue_mode") or "mixed",
+                "claimed_by": wid,
+                "expires_at": row.get("expires_at"),
+                "n": int(row.get("n") or 0),
+            },
+        }
+
+
+def _parse_manifest_from_zip(raw: bytes) -> dict[str, Any]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+            names = zf.namelist()
+            man_name = None
+            for n in names:
+                if n.replace("\\", "/").endswith("manifest.json"):
+                    man_name = n
+                    break
+            if not man_name:
+                return {}
+            return json.loads(zf.read(man_name).decode("utf-8"))
+    except Exception:
+        return {}
+
+
+def save_result_zip(
+    raw: bytes,
+    *,
+    filename: str = "",
+    worker_id: str = "",
+) -> dict[str, Any]:
+    if not raw:
+        return {"ok": False, "error": "empty_zip"}
+    man = _parse_manifest_from_zip(raw)
+    bid = str(man.get("batch_id") or "").strip()
+    wid = str(worker_id or man.get("worker_id") or "").strip() or "worker"
+    if not bid:
+        return {"ok": False, "error": "manifest_missing_batch_id"}
+
+    # light validate rows.jsonl exists
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+            has_rows = any(
+                n.replace("\\", "/").endswith("rows.jsonl") for n in zf.namelist()
+            )
+        if not has_rows:
+            return {"ok": False, "error": "zip_missing_rows_jsonl"}
+    except Exception as e:
+        return {"ok": False, "error": f"bad_zip:{e}"}
+
+    rid = f"res-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+    os.makedirs(_results_dir(), exist_ok=True)
+    out_path = os.path.join(_results_dir(), f"{rid}.zip")
+    with open(out_path, "wb") as f:
+        f.write(raw)
+
+    with _lock:
+        idx = _load_json(_results_index_path(), _empty_index())
+        results = idx.setdefault("results", {})
+        results[rid] = {
+            "result_id": rid,
+            "batch_id": bid,
+            "worker_id": wid,
+            "filename": os.path.basename(filename or f"{rid}.zip"),
+            "path": f"{rid}.zip",
+            "bytes": len(raw),
+            "status": "pending",
+            "created_at": _now(),
+            "manifest": {
+                "ok_n": man.get("ok_n"),
+                "fail_n": man.get("fail_n"),
+                "scheme": man.get("scheme"),
+                "created_at": man.get("created_at"),
+            },
+        }
+        idx["results"] = results
+        _save_json(_results_index_path(), idx)
+
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        row = batches.get(bid)
+        if isinstance(row, dict):
+            row["status"] = "done"
+            row["done_at"] = _now()
+            row["result_worker"] = wid
+            row["result_id"] = rid
+            batches[bid] = row
+            q["batches"] = batches
+            _save_json(_queue_path(), q)
+
+    return {
+        "ok": True,
+        "result_id": rid,
+        "batch_id": bid,
+        "worker_id": wid,
+        "bytes": len(raw),
+        "status": "pending",
+    }
+
+
+def list_results(*, status: str = "pending", limit: int = 50) -> dict[str, Any]:
+    want = str(status or "pending").strip()
+    with _lock:
+        idx = _load_json(_results_index_path(), _empty_index())
+        rows = []
+        for _rid, row in (idx.get("results") or {}).items():
+            if not isinstance(row, dict):
+                continue
+            st = str(row.get("status") or "")
+            if st == "pending_import":
+                st = "pending"
+            if want and st != want:
+                continue
+            rows.append(
+                {
+                    "result_id": row.get("result_id"),
+                    "batch_id": row.get("batch_id"),
+                    "worker_id": row.get("worker_id"),
+                    "status": st,
+                    "bytes": row.get("bytes"),
+                    "created_at": row.get("created_at"),
+                    "manifest": row.get("manifest") or {},
+                }
+            )
+        rows.sort(key=lambda r: str(r.get("created_at") or ""))
+        lim = max(1, min(int(limit or 50), 200))
+        sliced = rows[:lim]
+        return {"ok": True, "n": len(sliced), "items": sliced}
+
+
+def result_zip_path(result_id: str) -> str | None:
+    rid = str(result_id or "").strip()
+    if not rid:
+        return None
+    with _lock:
+        idx = _load_json(_results_index_path(), _empty_index())
+        row = (idx.get("results") or {}).get(rid)
+        if not isinstance(row, dict):
+            # allow bare filename
+            path = os.path.join(_results_dir(), f"{rid}.zip")
+            return path if os.path.isfile(path) else None
+        path = os.path.join(_results_dir(), str(row.get("path") or f"{rid}.zip"))
+        return path if os.path.isfile(path) else None
+
+
+def ack_result(result_id: str, *, ok: bool = True, note: str = "") -> dict[str, Any]:
+    rid = str(result_id or "").strip()
+    if not rid:
+        return {"ok": False, "error": "missing_result_id"}
+    with _lock:
+        idx = _load_json(_results_index_path(), _empty_index())
+        results = idx.setdefault("results", {})
+        row = results.get(rid)
+        if not isinstance(row, dict):
+            return {"ok": False, "error": "not_found"}
+        row["status"] = "imported" if ok else "import_failed"
+        row["acked_at"] = _now()
+        if note:
+            row["ack_note"] = str(note)[:500]
+        results[rid] = row
+        idx["results"] = results
+        _save_json(_results_index_path(), idx)
+    return {"ok": True, "result_id": rid, "status": row["status"]}
