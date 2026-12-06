@@ -97,7 +97,11 @@ def _requeue_row(row: dict[str, Any], *, reason: str = "") -> None:
 
 
 def _expire_stale(batches: dict[str, Any]) -> int:
-    """TTL 到期回 pending。expires_ts=0 的旧 claimed：按 claimed_at+ttl 兜底，再不行按 2h。"""
+    """TTL 到期回 pending。expires_ts=0 的旧 claimed：按 claimed_at+ttl 兜底，再不行按 2h。
+
+    另：若 enqueue 写了更长 ttl_sec，而旧从机 claim 时压短了 expires_ts，这里按
+    claimed_at+batch.ttl_sec 回正（大批 5000 默认 6h）。
+    """
     n = 0
     now_ts = time.time()
     for _bid, row in list(batches.items()):
@@ -107,9 +111,17 @@ def _expire_stale(batches: dict[str, Any]) -> int:
             continue
         exp = float(row.get("expires_ts") or 0)
         ttl = max(300, int(row.get("ttl_sec") or 7200))
+        base = _parse_claimed_ts(row)
+        if base:
+            want_exp = base + ttl
+            if exp < want_exp:
+                exp = want_exp
+                row["expires_ts"] = want_exp
+                row["expires_at"] = time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(want_exp)
+                )
         if not exp:
             # 旧批/中断批：无过期戳 → 用领取时间 + ttl；再无则默认 2h 前即过期
-            base = _parse_claimed_ts(row)
             exp = (base + ttl) if base else (now_ts - 1)
         if now_ts > exp:
             _requeue_row(row, reason="ttl_expire")
@@ -309,8 +321,11 @@ def claim_batch(
             return {"ok": True, "claimed": 0, "batch": None}
 
         bid, row = picked
-        ttl = int(ttl_sec if ttl_sec is not None else (row.get("ttl_sec") or 7200))
-        exp_ts = time.time() + max(300, ttl)
+        # 大批次（如 5000）enqueue 会写长 TTL；旧从机若仍传 7200，不得压短
+        batch_ttl = int(row.get("ttl_sec") or 7200)
+        req_ttl = int(ttl_sec) if ttl_sec is not None else batch_ttl
+        ttl = max(batch_ttl, req_ttl, 300)
+        exp_ts = time.time() + ttl
         row["status"] = "claimed"
         row["claimed_by"] = wid
         row["claimed_at"] = _now()
