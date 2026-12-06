@@ -1097,6 +1097,14 @@ def query_goods_ledger(
         sort = "fans"
     elif sort in ("shop_sales", "shop_sales_n", "shopsales"):
         sort = "shopsales"
+    elif sort in ("shopfansdelta", "shop_fans_delta"):
+        sort = "shopfansdelta"
+    elif sort in ("shopsalesdelta", "shop_sales_delta"):
+        sort = "shopsalesdelta"
+    elif sort in ("shopfansdelta30", "shop_fans_delta_30d"):
+        sort = "shopfansdelta30"
+    elif sort in ("shopsalesdelta30", "shop_sales_delta_30d"):
+        sort = "shopsalesdelta30"
     elif sort in ("fansSold", "fans_sold"):
         sort = "fansold"
     elif sort in ("soldGr3", "amountGr3"):
