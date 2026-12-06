@@ -3,66 +3,88 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Web 回填从机 · 一键配置</title>
+<title>Web 回填从机 · Cursor 一键挂机</title>
 <style>
-:root { --bg:#0f1419; --card:#1a2332; --text:#e7eef8; --muted:#8b9bb4; --acc:#3d8bfd; --ok:#3dd68c; }
+:root { --bg:#0b1220; --card:#152033; --text:#e8eef8; --muted:#93a4bf; --acc:#3d8bfd; --ok:#3dd68c; --warn:#e6b84d; }
 * { box-sizing:border-box; }
-body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:linear-gradient(160deg,#0f1419,#152033 50%,#0f1419); color:var(--text); min-height:100vh; }
-main { max-width:720px; margin:0 auto; padding:48px 20px 80px; }
-h1 { font-size:1.6rem; margin:0 0 8px; letter-spacing:.02em; }
-.sub { color:var(--muted); margin:0 0 28px; line-height:1.5; }
-.card { background:var(--card); border:1px solid #2a3a52; border-radius:14px; padding:20px 22px; margin:0 0 16px; }
-.card h2 { margin:0 0 10px; font-size:1.05rem; }
-.card p, .card li { color:var(--muted); line-height:1.55; font-size:.95rem; }
-.row { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; }
-a.btn, button.btn { appearance:none; border:0; border-radius:10px; padding:12px 18px; font-weight:600; font-size:.95rem; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:8px; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(1200px 600px at 10% -10%,#1a2b4a,transparent),linear-gradient(165deg,#0b1220,#121a2b 55%,#0b1220); color:var(--text); min-height:100vh; }
+main { max-width:760px; margin:0 auto; padding:40px 20px 72px; }
+h1 { font-size:1.55rem; margin:0 0 8px; }
+.sub { color:var(--muted); margin:0 0 22px; line-height:1.55; }
+.card { background:var(--card); border:1px solid #27364f; border-radius:16px; padding:18px 20px; margin:0 0 14px; }
+.card h2 { margin:0 0 8px; font-size:1.02rem; }
+.card p, .card li { color:var(--muted); line-height:1.55; font-size:.94rem; }
+.row { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
+a.btn, button.btn { appearance:none; border:0; border-radius:10px; padding:11px 16px; font-weight:600; font-size:.92rem; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:8px; color:inherit; }
 a.btn.primary, button.btn.primary { background:var(--acc); color:#fff; }
-a.btn.ghost { background:transparent; color:var(--text); border:1px solid #3a4d6a; }
-.tag { display:inline-block; font-size:.75rem; color:var(--ok); border:1px solid #2a5a44; padding:2px 8px; border-radius:999px; margin-bottom:12px; }
-code { background:#0d121a; padding:2px 6px; border-radius:6px; font-size:.85rem; }
-.note { font-size:.85rem; color:#c9a227; margin-top:12px; }
-ol { padding-left:1.2rem; margin:8px 0 0; }
+a.btn.ghost, button.btn.ghost { background:transparent; border:1px solid #3a4d6a; }
+.tag { display:inline-block; font-size:.72rem; color:var(--ok); border:1px solid #2a5a44; padding:2px 8px; border-radius:999px; margin-bottom:10px; }
+code { background:#0d1420; padding:2px 6px; border-radius:6px; font-size:.84rem; }
+.note { font-size:.84rem; color:var(--warn); margin-top:10px; }
+ol { padding-left:1.15rem; margin:6px 0 0; }
+.okline { color:var(--ok); font-size:.88rem; margin-top:8px; min-height:1.2em; }
+pre.prompt { display:none; }
 </style>
 </head>
 <body>
 <main>
-  <div class="tag">云只中转 · 从机 1×3 · 密钥不进链接</div>
-  <h1>Web 回填从机配置</h1>
-  <p class="sub">主电脑投任务 → 你领任务采集 → 采完立刻上传 zip → 主电脑拉回写热库。本页不包含 Sync-Key / Cookie。</p>
+  <div class="tag">云只中转 · 从机 1×3 · 密钥不进深链</div>
+  <h1>别的电脑：Cursor 全自动配好领任务挂机</h1>
+  <p class="sub">推荐路径：下<strong>全量可采包</strong> → Cursor 打开解压根目录 → 点深链确认 → 把 Sync-Key / Cookie 贴给 Agent 一次 → 自动装挂机并 <code>--once</code> 验收。</p>
 
   <section class="card">
-    <h2>① 下载从机包</h2>
-    <p><strong>全量可采包</strong>（推荐）：含 claim + api 采集脚本 + Win/Mac 挂机脚本，解压即可配。</p>
-    <p>薄包：仅交接/env 模板；须另有整仓才能采。</p>
+    <h2>① 下载全量可采包（必做）</h2>
+    <p>含 claim、api 采集、Win/Mac 挂机与 <code>web_bf_worker_bootstrap.py</code>。薄包<strong>不能单独采</strong>。</p>
     <div class="row">
-      <a class="btn primary" href="/web-bf/worker-pack-full.zip">下载全量可采包</a>
+      <a class="btn primary" href="/web-bf/worker-pack-full.zip">下载全量包</a>
+      <a class="btn ghost" href="/assets/web_bf_worker/pack_full.zip">备用直链</a>
       <a class="btn ghost" href="/web-bf/worker-pack.zip">薄包（仅交接）</a>
     </div>
   </section>
 
   <section class="card">
-    <h2>② 用 Cursor 自动按设计配置</h2>
-    <p>打开 Cursor 深链后会<strong>预填</strong>配置提示词；你点确认后 Agent 按交接执行。不会静默跑、也不会下发密钥。</p>
+    <h2>② Cursor 一键执行配置逻辑</h2>
+    <p>深链会预填「全自动配置」提示词（检测薄/全量包、写 env、pip、装自启、试领一批）。<strong>不会</strong>静默跑、不会下发密钥。</p>
     <div class="row">
-      <a class="btn primary" href="https://cursor.com/link/prompt?text=%E4%BD%A0%E6%98%AF%20Web%20%E5%9B%9E%E5%A1%AB%E4%BB%8E%E6%9C%BA%E9%85%8D%E7%BD%AE%E5%8A%A9%E6%89%8B%E3%80%82%E4%BB%93%E5%BA%93%E6%A0%B9%E7%9B%AE%E5%BD%95%E5%BA%94%E6%98%AF%E3%80%8C%E5%B0%8F%E7%BA%A2%E4%B9%A6%E5%A4%9A%E8%AE%BE%E5%A4%87%E7%88%AC%E8%99%AB%E3%80%8D%E3%80%82%0A%0A%E6%8C%89%E9%A1%BA%E5%BA%8F%E5%81%9A%E5%AE%8C%EF%BC%88%E7%A6%81%E6%AD%A2%E8%B7%B3%E6%AD%A5%EF%BC%89%EF%BC%9A%0A1%29%20%E8%AF%BB%E6%9C%AC%E5%8C%85%E6%88%96%E4%BB%93%E5%BA%93%E5%86%85%20CURSOR_HANDOFF.md%20%2F%20docs%2FWeb%E5%9B%9E%E5%A1%AB%E4%B8%89%E6%9C%BA%E5%88%86%E5%B8%83%E5%BC%8F_%E8%AE%BE%E8%AE%A1%E5%8C%85%2F05_%E5%AE%9E%E6%96%BD%E6%B8%85%E5%8D%95_%E4%B8%BB%E7%94%B5%E8%84%91%E4%BA%91%E4%BB%8E%E6%9C%BA.md%0A2%29%20%E8%8B%A5%E6%97%A0%20local_sync.env%EF%BC%9A%E4%BB%8E%20env.example%20%E5%A4%8D%E5%88%B6%E4%B8%80%E4%BB%BD%EF%BC%9B%E5%A1%AB%20XHS_CLOUD_API_URL%E3%80%81XHS_CLOUD_SYNC_KEY%E3%80%81XHS_WEB_COOKIE%E3%80%81XHS_WEB_BF_WORKER_ID%EF%BC%88%E7%94%A8%E6%9C%AC%E6%9C%BA%E5%90%8D%EF%BC%8C%E5%A6%82%20web-bf-PC%E5%90%8D%EF%BC%89%E3%80%82%E7%A6%81%E6%AD%A2%E6%8A%8A%E5%AF%86%E9%92%A5%E6%8F%90%E4%BA%A4%20git%E3%80%82%0A3%29%20%E7%A1%AE%E8%AE%A4%20XHS_PROXY_MODE%3Dleaf%E3%80%81XHS_LEAF_POOL_SIZE%3D1%E3%80%81workers%3D3%EF%BC%9B%E7%A6%81%E6%AD%A2%205%C3%9710%20%2F%20%E5%A4%9A%20IP%20%2F%20%E8%BF%9E%E7%83%AD%E5%BA%93%20%2F%20%E6%8B%B7%E8%B4%9D%E4%B8%BB%E7%94%B5%E8%84%91%E7%8B%97%E6%80%A5%20conf%E3%80%82%0A4%29%20%E5%85%88%E8%B7%91%EF%BC%9Apython%20tools%2Fweb_bf_claim_worker.py%20--once%0A%20%20%20%E6%9C%89%E8%B4%A7%E5%86%8D%EF%BC%9Apython%20tools%2Fweb_bf_claim_worker.py%20--loop%20--sleep%2030%20--workers%203%0A%20%20%20%E6%88%96%EF%BC%9Apowershell%20-File%20tools%2Fweb_bf_worker_install_autostart.ps1%0A5%29%20%E9%87%87%E5%AE%8C%E4%B8%80%E6%89%B9%E4%BC%9A%E7%AB%8B%E5%88%BB%E6%89%93%20zip%20%E4%B8%8A%E4%BC%A0%E4%BA%91%EF%BC%9B%E4%B8%BB%E7%94%B5%E8%84%91%E5%AE%9A%E6%97%B6%20pull%20%E5%86%99%E7%83%AD%E5%BA%93%E3%80%82%E4%BD%A0%E5%8F%AA%E8%B4%9F%E8%B4%A3%20claim%2B%E4%B8%8A%E4%BC%A0%E3%80%82%0A%0A%E9%AA%8C%E6%94%B6%EF%BC%9A--once%20%E8%BF%94%E5%9B%9E%20claimed%3D1%20%E6%88%96%20empty%EF%BC%9B%E4%B8%8A%E4%BC%A0%20ok%E3%80%82%0A">在 Cursor 中打开配置提示</a>
+      <a class="btn primary" id="deeplink" href="https://cursor.com/link/prompt?text=%E3%80%90Web%E5%9B%9E%E5%A1%AB%E4%BB%8E%E6%9C%BA%C2%B7%E5%85%A8%E8%87%AA%E5%8A%A8%E9%85%8D%E7%BD%AE%E3%80%91%E4%BD%A0%E6%98%AF%E4%BB%8E%E6%9C%BA%E9%85%8D%E7%BD%AE%E6%89%A7%E8%A1%8C%E5%AE%98%E3%80%82%E7%9B%AE%E6%A0%87%EF%BC%9A%E6%9C%AC%E6%9C%BA%E5%8F%AF%20claim%20%E9%A2%86%E4%BB%BB%E5%8A%A1%20%2B%201%C3%973%20%E6%8C%82%E6%9C%BA%E9%87%87%E9%9B%86%E5%B9%B6%E4%B8%8A%E4%BC%A0%20zip%E3%80%82%E7%A6%81%E6%AD%A2%E8%BF%9E%E7%83%AD%E5%BA%93%E3%80%81%E7%A6%81%E6%AD%A2%20workers%3E3%E3%80%81%E7%A6%81%E6%AD%A2%E5%A4%9AIP%E9%BB%98%E8%AE%A4%E3%80%81%E7%A6%81%E6%AD%A2%E5%AF%86%E9%92%A5%E8%BF%9Bgit%E3%80%81%E7%A6%81%E6%AD%A2%E9%97%AEA%2FB%2FC%EF%BC%88%E7%BC%BA%E5%AF%86%E9%92%A5%E6%97%B6%E5%8F%AA%E9%97%AE%E4%B8%80%E6%AC%A1%E5%AF%86%E9%92%A5%EF%BC%89%E3%80%82%0A%0A%E5%BC%BA%E5%88%B6%E9%A1%BA%E5%BA%8F%EF%BC%88%E8%B7%B3%E6%AD%A5%E5%90%A6%E5%86%B3%EF%BC%89%EF%BC%9A%0A1%29%20%E6%A3%80%E6%B5%8B%E5%B7%A5%E4%BD%9C%E5%8C%BA%EF%BC%9A%E8%8B%A5%E6%97%A0%20tools%2Fweb_bf_claim_worker.py%20%E6%88%96%E6%97%A0%20xhs_full_sold_fetch.py%EF%BC%8C%E5%88%99%E6%98%AF%E8%96%84%E5%8C%85%2F%E9%94%99%E7%9B%AE%E5%BD%95%E3%80%82%E7%AB%8B%E5%88%BB%E4%B8%8B%E8%BD%BD%20https%3A%2F%2Fchannel.xhs365.cn%2Fweb-bf%2Fworker-pack-full.zip%20%E8%A7%A3%E5%8E%8B%E5%88%B0%E6%96%B0%E6%96%87%E4%BB%B6%E5%A4%B9%EF%BC%8C%E7%94%A8%20Cursor%20%E6%89%93%E5%BC%80%E8%AF%A5%E6%A0%B9%E7%9B%AE%E5%BD%95%E5%90%8E%E4%BB%8E%E6%9C%AC%E6%AD%A5%E9%87%8D%E6%9D%A5%EF%BC%88%E6%88%96%E5%85%8B%E9%9A%86%E5%B0%8F%E7%BA%A2%E4%B9%A6%E5%A4%9A%E8%AE%BE%E5%A4%87%E7%88%AC%E8%99%AB%E6%95%B4%E4%BB%93%EF%BC%89%E3%80%82%0A2%29%20%E6%9C%89%E5%88%99%E8%AF%BB%20CURSOR_HANDOFF.md%20%E4%B8%8E%20docs%2FWeb%E5%9B%9E%E5%A1%AB%E4%B8%89%E6%9C%BA%E5%88%86%E5%B8%83%E5%BC%8F_%E8%AE%BE%E8%AE%A1%E5%8C%85%2F07_%E8%B7%A8%E5%B9%B3%E5%8F%B0%E4%BB%8E%E6%9C%BA%E5%AE%8C%E6%95%B4%E6%8C%82%E6%9C%BA%E6%96%B9%E6%A1%88.md%E3%80%82%0A3%29%20%E8%B7%91%EF%BC%9Apython%20tools%2Fweb_bf_worker_bootstrap.py%0A%20%20%20-%20pack_kind%3Dthin_or_incomplete%20%E2%86%92%20%E5%BF%85%E9%A1%BB%E6%8D%A2%E5%85%A8%E9%87%8F%E5%8C%85%EF%BC%8C%E7%A6%81%E6%AD%A2%20claim%E3%80%82%0A%20%20%20-%20env_ready%3Dfalse%20%E2%86%92%20%E5%81%9C%E6%AD%A2%E9%87%87%E9%9B%86%EF%BC%9B%E7%99%BD%E8%AF%9D%E5%8F%AA%E9%97%AE%E4%B8%80%E6%AC%A1%EF%BC%9A%E8%AF%B7%E7%B2%98%E8%B4%B4%20Sync-Key%20%E4%B8%8E%20Web%20Cookie%EF%BC%88%E6%B7%B1%E9%93%BE%E4%B8%8D%E5%90%AB%E5%AF%86%E9%92%A5%EF%BC%89%E3%80%82%0A4%29%20%E7%94%A8%E6%88%B7%E8%B4%B4%E6%9D%A5%E5%90%8E%E7%AB%8B%E5%88%BB%E6%89%A7%E8%A1%8C%EF%BC%88%E5%8B%BF%E6%89%8B%E6%94%B9%E6%96%87%E4%BB%B6%E3%80%81%E5%8B%BF%E5%8F%91%E6%98%8E%E5%80%BC%EF%BC%89%EF%BC%9A%0A%20%20%20python%20tools%2Fweb_bf_worker_bootstrap.py%20--set-sync-key%20%22%E7%94%A8%E6%88%B7%E7%9A%84KEY%22%20--set-cookie%20%22%E7%94%A8%E6%88%B7%E7%9A%84COOKIE%22%20--install-hang%20--once%0A%20%20%20%EF%BC%88bootstrap%20%E4%BC%9A%E5%86%99%E6%AD%BB%20API%3Dhttps%3A%2F%2Fchannel.xhs365.cn%E3%80%81leaf%C3%971%E3%80%81workers%3D3%E3%80%81worker_id%3Dweb-bf-%3C%E4%B8%BB%E6%9C%BA%E5%90%8D%3E%EF%BC%8C%E5%B9%B6%E8%A3%85%20Win%E8%AE%A1%E5%88%92%E4%BB%BB%E5%8A%A1%2FMac%20LaunchAgent%E3%80%82%EF%BC%89%0A5%29%20%E8%8B%A5%E7%94%A8%E6%88%B7%E6%97%A9%E5%B7%B2%E9%85%8D%E5%A5%BD%20local_sync.env%EF%BC%9Apython%20tools%2Fweb_bf_worker_bootstrap.py%20--install-hang%20--once%0A6%29%20%E9%AA%8C%E6%94%B6%EF%BC%9AJSON%20%E9%87%8C%20claimed%3D1%20%E4%B8%8A%E4%BC%A0ok%EF%BC%8C%E6%88%96%20empty%2F%E9%98%9F%E5%88%97%E7%A9%BA%E4%B9%9F%E7%AE%97%E9%80%9A%E3%80%82%E5%9B%9E%E6%8A%A5%E6%91%98%E8%A6%81%20%2B%20%E6%8C%82%E6%9C%BA%E5%90%AF%E5%81%9C%E6%96%B9%E6%B3%95%E3%80%82%E5%8B%BF%E6%8A%8A%E5%AE%8C%E6%95%B4%20Cookie%2FKey%20%E5%86%99%E8%BF%9B%E8%81%8A%E5%A4%A9%E6%80%BB%E7%BB%93%E3%80%82%0A%0A%E7%A6%81%E6%AD%A2%EF%BC%9A%E5%8F%91%E6%98%8E%E5%AF%86%E9%92%A5%EF%BC%9B%E6%8B%B7%E7%8B%97%E6%80%A5conf%EF%BC%9B%E4%BA%91%E4%B8%8A%E9%87%87%E9%9B%86%EF%BC%9B%E5%8F%AA%E6%94%B9%E6%96%87%E6%A1%A3%E4%B8%8D%E8%B7%91%20bootstrap%E3%80%82%0A">在 Cursor 中打开并配置</a>
+      <button type="button" class="btn ghost" id="copyPrompt">复制 Prompt 到剪贴板</button>
     </div>
-    <p class="note">若浏览器打不开 cursor://，请用上方 https 深链，或复制包内 PROMPT.txt 粘贴到 Cursor。</p>
+    <p class="okline" id="copyMsg"></p>
+    <p class="note">打开 Cursor 后：用「打开文件夹」选全量包解压根目录，再点深链或粘贴 Prompt。然后把主人给的 Sync-Key 与 Web Cookie 贴进对话。</p>
   </section>
 
   <section class="card">
-    <h2>③ 本机补密钥并挂机</h2>
+    <h2>③ Agent 会自动跑的命令</h2>
     <ol>
-      <li>在仓库根编辑 <code>local_sync.env</code>：填 <code>XHS_CLOUD_SYNC_KEY</code> 与 <code>XHS_WEB_COOKIE</code></li>
-      <li>运行 <code>setup_worker.ps1</code> 或 <code>tools\web_bf_worker_install_autostart.ps1</code></li>
-      <li>验收：<code>python tools/web_bf_claim_worker.py --once</code></li>
+      <li><code>python tools/web_bf_worker_bootstrap.py</code> — 检仓 / 骨架 env / pip</li>
+      <li>你贴 Sync-Key + Cookie 后：
+        <code>python tools/web_bf_worker_bootstrap.py --set-sync-key "…" --set-cookie "…" --install-hang --once</code>
+      </li>
+      <li>写入 <code>local_sync.env</code>（不进 git）→ 装挂机 → 试领一批</li>
     </ol>
+    <p>Windows → 计划任务；macOS → LaunchAgent。并发写死 1×3，结果 zip 立刻上传云。</p>
   </section>
 
   <section class="card">
-    <h2>结果上传节奏</h2>
-    <p>每领一批（约 60～120 个 ID）采完后<strong>立刻</strong>打 zip 上传云；主电脑约每 10 分钟拉回同步热库。无需手传压缩包。</p>
-    <p>API：<code>https://channel.xhs365.cn</code></p>
+    <h2>④ 人话验收</h2>
+    <p><code>--once</code> 出现 <code>claimed: 1</code>（有货）或队列空 <code>empty</code> 即通。主电脑 Master-Tick 约每 10 分钟拉结果写热库。</p>
+    <p>API：<code>https://channel.xhs365.cn</code> · 方案：设计包 <code>07_跨平台从机完整挂机方案.md</code></p>
   </section>
 </main>
+<pre class="prompt" id="promptText"></pre>
+<script>
+const PROMPT = "【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 挂机采集并上传 zip。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C（缺密钥时只问一次密钥）。\n\n强制顺序（跳步否决）：\n1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip 解压到新文件夹，用 Cursor 打开该根目录后从本步重来（或克隆小红书多设备爬虫整仓）。\n2) 有则读 CURSOR_HANDOFF.md 与 docs/Web回填三机分布式_设计包/07_跨平台从机完整挂机方案.md。\n3) 跑：python tools/web_bf_worker_bootstrap.py\n   - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。\n   - env_ready=false → 停止采集；白话只问一次：请粘贴 Sync-Key 与 Web Cookie（深链不含密钥）。\n4) 用户贴来后立刻执行（勿手改文件、勿发明值）：\n   python tools/web_bf_worker_bootstrap.py --set-sync-key \"用户的KEY\" --set-cookie \"用户的COOKIE\" --install-hang --once\n   （bootstrap 会写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>，并装 Win计划任务/Mac LaunchAgent。）\n5) 若用户早已配好 local_sync.env：python tools/web_bf_worker_bootstrap.py --install-hang --once\n6) 验收：JSON 里 claimed=1 上传ok，或 empty/队列空也算通。回报摘要 + 挂机启停方法。勿把完整 Cookie/Key 写进聊天总结。\n\n禁止：发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap。\n";
+const el = document.getElementById('promptText');
+if (el) el.textContent = PROMPT;
+document.getElementById('copyPrompt').onclick = async () => {
+  const msg = document.getElementById('copyMsg');
+  try {
+    await navigator.clipboard.writeText(PROMPT);
+    msg.textContent = '已复制 Prompt，可粘贴到 Cursor 对话。';
+  } catch (e) {
+    msg.textContent = '复制失败：请打开包内 PROMPT.txt 手动复制。';
+  }
+};
+</script>
 </body>
 </html>
