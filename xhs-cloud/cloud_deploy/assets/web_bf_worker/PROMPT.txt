@@ -1,15 +1,15 @@
-【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 挂机采集并上传 zip。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C（缺密钥时只问一次密钥）。
+【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。
 
 强制顺序（跳步否决）：
 1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip 解压到新文件夹，用 Cursor 打开该根目录后从本步重来（或克隆小红书多设备爬虫整仓）。
-2) 有则读 CURSOR_HANDOFF.md 与 docs/Web回填三机分布式_设计包/07_跨平台从机完整挂机方案.md。
+2) 有则读 CURSOR_HANDOFF.md（可选读设计包 07）。
 3) 跑：python tools/web_bf_worker_bootstrap.py
    - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。
-   - env_ready=false → 停止采集；白话只问一次：请粘贴 Sync-Key 与 Web Cookie（深链不含密钥）。
-4) 用户贴来后立刻执行（勿手改文件、勿发明值）：
-   python tools/web_bf_worker_bootstrap.py --set-sync-key "用户的KEY" --set-cookie "用户的COOKIE" --install-hang --once
-   （bootstrap 会写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>，并装 Win计划任务/Mac LaunchAgent。）
-5) 若用户早已配好 local_sync.env：python tools/web_bf_worker_bootstrap.py --install-hang --once
-6) 验收：JSON 里 claimed=1 上传ok，或 empty/队列空也算通。回报摘要 + 挂机启停方法。勿把完整 Cookie/Key 写进聊天总结。
+   - env_ready=false → 白话只问一次：请粘贴云端 Sync-Key（不是小红书 Cookie；主电脑/运维给）。
+4) 用户贴来 Sync-Key 后立刻执行：
+   python tools/web_bf_worker_bootstrap.py --set-sync-key "用户的KEY" --install-hang --once
+   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Win计划任务/Mac LaunchAgent；试领一批。）
+5) 若 local_sync.env 已有 Sync-Key：python tools/web_bf_worker_bootstrap.py --install-hang --once
+6) 验收：claimed=1 上传ok，或 empty/队列空也算通。回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。
 
-禁止：发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap。
+禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap。
