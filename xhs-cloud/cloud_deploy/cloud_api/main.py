@@ -1907,6 +1907,58 @@ def sync_web_bf_result_ack(body: WebBfAckBody, _: None = Depends(verify_sync_key
     return wbf.ack_result(body.result_id, ok=body.ok, note=body.note)
 
 
+def _web_bf_worker_asset(*parts: str) -> str:
+    return os.path.join(_ASSETS, "web_bf_worker", *parts)
+
+
+@app.get("/web-bf/worker", response_class=HTMLResponse)
+@app.get("/web-bf/worker/", response_class=HTMLResponse)
+def web_bf_worker_land():
+    """从机落地页：下包 + Cursor Prompt 深链（无密钥）。"""
+    path = _web_bf_worker_asset("index.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="worker_land_missing")
+    return FileResponse(path, media_type="text/html; charset=utf-8")
+
+
+@app.get("/web-bf/worker-pack.zip")
+def web_bf_worker_pack_zip():
+    """公开下载从机薄包（仅 HANDOFF/env 模板/脚本，无 Sync-Key/Cookie）。"""
+    path = _web_bf_worker_asset("pack.zip")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="worker_pack_missing")
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename="web_bf_worker_pack.zip",
+    )
+
+
+@app.get("/api/v1/sync/web-bf-worker-meta")
+def sync_web_bf_worker_meta(_: None = Depends(verify_sync_key)):
+    """主电脑查看从机落地资源是否齐（需 Sync-Key）。"""
+    land = _web_bf_worker_asset("index.html")
+    pack = _web_bf_worker_asset("pack.zip")
+    deeplink = _web_bf_worker_asset("prompt_deeplink.txt")
+    link = ""
+    if os.path.isfile(deeplink):
+        try:
+            with open(deeplink, encoding="utf-8") as f:
+                link = (f.read() or "").strip().splitlines()[0] if True else ""
+        except Exception:
+            link = ""
+    return {
+        "ok": True,
+        "land_url": "/web-bf/worker",
+        "pack_url": "/web-bf/worker-pack.zip",
+        "land_ok": os.path.isfile(land),
+        "pack_ok": os.path.isfile(pack),
+        "pack_bytes": os.path.getsize(pack) if os.path.isfile(pack) else 0,
+        "deeplink_chars": len(link),
+        "deeplink_preview": (link[:96] + "…") if len(link) > 96 else link,
+    }
+
+
 def _agent_task_password() -> str:
     return (
         os.environ.get("XHS_AGENT_TASK_PASSWORD")

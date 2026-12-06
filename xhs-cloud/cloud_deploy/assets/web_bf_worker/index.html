@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Web 回填从机 · 一键配置</title>
+<style>
+:root { --bg:#0f1419; --card:#1a2332; --text:#e7eef8; --muted:#8b9bb4; --acc:#3d8bfd; --ok:#3dd68c; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:linear-gradient(160deg,#0f1419,#152033 50%,#0f1419); color:var(--text); min-height:100vh; }
+main { max-width:720px; margin:0 auto; padding:48px 20px 80px; }
+h1 { font-size:1.6rem; margin:0 0 8px; letter-spacing:.02em; }
+.sub { color:var(--muted); margin:0 0 28px; line-height:1.5; }
+.card { background:var(--card); border:1px solid #2a3a52; border-radius:14px; padding:20px 22px; margin:0 0 16px; }
+.card h2 { margin:0 0 10px; font-size:1.05rem; }
+.card p, .card li { color:var(--muted); line-height:1.55; font-size:.95rem; }
+.row { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; }
+a.btn, button.btn { appearance:none; border:0; border-radius:10px; padding:12px 18px; font-weight:600; font-size:.95rem; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:8px; }
+a.btn.primary, button.btn.primary { background:var(--acc); color:#fff; }
+a.btn.ghost { background:transparent; color:var(--text); border:1px solid #3a4d6a; }
+.tag { display:inline-block; font-size:.75rem; color:var(--ok); border:1px solid #2a5a44; padding:2px 8px; border-radius:999px; margin-bottom:12px; }
+code { background:#0d121a; padding:2px 6px; border-radius:6px; font-size:.85rem; }
+.note { font-size:.85rem; color:#c9a227; margin-top:12px; }
+ol { padding-left:1.2rem; margin:8px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="tag">云只中转 · 从机 1×3 · 密钥不进链接</div>
+  <h1>Web 回填从机配置</h1>
+  <p class="sub">主电脑投任务 → 你领任务采集 → 采完立刻上传 zip → 主电脑拉回写热库。本页不包含 Sync-Key / Cookie。</p>
+
+  <section class="card">
+    <h2>① 下载从机包</h2>
+    <p>含交接说明、env 模板、<code>setup_worker.ps1</code>。须已克隆「小红书多设备爬虫」仓库。</p>
+    <div class="row">
+      <a class="btn primary" href="/web-bf/worker-pack.zip">下载 pack.zip</a>
+      <a class="btn ghost" href="/assets/web_bf_worker/pack.zip">备用链接</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>② 用 Cursor 自动按设计配置</h2>
+    <p>打开 Cursor 深链后会<strong>预填</strong>配置提示词；你点确认后 Agent 按交接执行。不会静默跑、也不会下发密钥。</p>
+    <div class="row">
+      <a class="btn primary" href="https://cursor.com/link/prompt?text=%E4%BD%A0%E6%98%AF%20Web%20%E5%9B%9E%E5%A1%AB%E4%BB%8E%E6%9C%BA%E9%85%8D%E7%BD%AE%E5%8A%A9%E6%89%8B%E3%80%82%E4%BB%93%E5%BA%93%E6%A0%B9%E7%9B%AE%E5%BD%95%E5%BA%94%E6%98%AF%E3%80%8C%E5%B0%8F%E7%BA%A2%E4%B9%A6%E5%A4%9A%E8%AE%BE%E5%A4%87%E7%88%AC%E8%99%AB%E3%80%8D%E3%80%82%0A%0A%E6%8C%89%E9%A1%BA%E5%BA%8F%E5%81%9A%E5%AE%8C%EF%BC%88%E7%A6%81%E6%AD%A2%E8%B7%B3%E6%AD%A5%EF%BC%89%EF%BC%9A%0A1%29%20%E8%AF%BB%E6%9C%AC%E5%8C%85%E6%88%96%E4%BB%93%E5%BA%93%E5%86%85%20CURSOR_HANDOFF.md%20%2F%20docs%2FWeb%E5%9B%9E%E5%A1%AB%E4%B8%89%E6%9C%BA%E5%88%86%E5%B8%83%E5%BC%8F_%E8%AE%BE%E8%AE%A1%E5%8C%85%2F05_%E5%AE%9E%E6%96%BD%E6%B8%85%E5%8D%95_%E4%B8%BB%E7%94%B5%E8%84%91%E4%BA%91%E4%BB%8E%E6%9C%BA.md%0A2%29%20%E8%8B%A5%E6%97%A0%20local_sync.env%EF%BC%9A%E4%BB%8E%20env.example%20%E5%A4%8D%E5%88%B6%E4%B8%80%E4%BB%BD%EF%BC%9B%E5%A1%AB%20XHS_CLOUD_API_URL%E3%80%81XHS_CLOUD_SYNC_KEY%E3%80%81XHS_WEB_COOKIE%E3%80%81XHS_WEB_BF_WORKER_ID%EF%BC%88%E7%94%A8%E6%9C%AC%E6%9C%BA%E5%90%8D%EF%BC%8C%E5%A6%82%20web-bf-PC%E5%90%8D%EF%BC%89%E3%80%82%E7%A6%81%E6%AD%A2%E6%8A%8A%E5%AF%86%E9%92%A5%E6%8F%90%E4%BA%A4%20git%E3%80%82%0A3%29%20%E7%A1%AE%E8%AE%A4%20XHS_PROXY_MODE%3Dleaf%E3%80%81XHS_LEAF_POOL_SIZE%3D1%E3%80%81workers%3D3%EF%BC%9B%E7%A6%81%E6%AD%A2%205%C3%9710%20%2F%20%E5%A4%9A%20IP%20%2F%20%E8%BF%9E%E7%83%AD%E5%BA%93%20%2F%20%E6%8B%B7%E8%B4%9D%E4%B8%BB%E7%94%B5%E8%84%91%E7%8B%97%E6%80%A5%20conf%E3%80%82%0A4%29%20%E5%85%88%E8%B7%91%EF%BC%9Apython%20tools%2Fweb_bf_claim_worker.py%20--once%0A%20%20%20%E6%9C%89%E8%B4%A7%E5%86%8D%EF%BC%9Apython%20tools%2Fweb_bf_claim_worker.py%20--loop%20--sleep%2030%20--workers%203%0A%20%20%20%E6%88%96%EF%BC%9Apowershell%20-File%20tools%2Fweb_bf_worker_install_autostart.ps1%0A5%29%20%E9%87%87%E5%AE%8C%E4%B8%80%E6%89%B9%E4%BC%9A%E7%AB%8B%E5%88%BB%E6%89%93%20zip%20%E4%B8%8A%E4%BC%A0%E4%BA%91%EF%BC%9B%E4%B8%BB%E7%94%B5%E8%84%91%E5%AE%9A%E6%97%B6%20pull%20%E5%86%99%E7%83%AD%E5%BA%93%E3%80%82%E4%BD%A0%E5%8F%AA%E8%B4%9F%E8%B4%A3%20claim%2B%E4%B8%8A%E4%BC%A0%E3%80%82%0A%0A%E9%AA%8C%E6%94%B6%EF%BC%9A--once%20%E8%BF%94%E5%9B%9E%20claimed%3D1%20%E6%88%96%20empty%EF%BC%9B%E4%B8%8A%E4%BC%A0%20ok%E3%80%82%0A">在 Cursor 中打开配置提示</a>
+    </div>
+    <p class="note">若浏览器打不开 cursor://，请用上方 https 深链，或复制包内 PROMPT.txt 粘贴到 Cursor。</p>
+  </section>
+
+  <section class="card">
+    <h2>③ 本机补密钥并挂机</h2>
+    <ol>
+      <li>在仓库根编辑 <code>local_sync.env</code>：填 <code>XHS_CLOUD_SYNC_KEY</code> 与 <code>XHS_WEB_COOKIE</code></li>
+      <li>运行 <code>setup_worker.ps1</code> 或 <code>tools\web_bf_worker_install_autostart.ps1</code></li>
+      <li>验收：<code>python tools/web_bf_claim_worker.py --once</code></li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <h2>结果上传节奏</h2>
+    <p>每领一批（约 60～120 个 ID）采完后<strong>立刻</strong>打 zip 上传云；主电脑约每 10 分钟拉回同步热库。无需手传压缩包。</p>
+    <p>API：<code>https://channel.xhs365.cn</code></p>
+  </section>
+</main>
+</body>
+</html>
