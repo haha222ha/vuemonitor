@@ -166,6 +166,21 @@ def _access_ok(request: Request) -> bool:
 _cookie_ok = _access_ok
 
 
+def _shortlist_owner(request: Request) -> str:
+    """短名单按登录身份分桶：运维共用 ops；会员用 member_{id}。"""
+    if _ops_cookie_ok(request):
+        return "ops"
+    token = resolve_member_token(None, request)
+    if token:
+        try:
+            user = user_from_token(token)
+            uid = int(user["id"])
+            return f"member_{uid}"
+        except Exception:
+            pass
+    return "anon"
+
+
 def _boards_root() -> str:
     from cloud_deploy.cloud_api.config import get_settings
 
@@ -1479,6 +1494,51 @@ def channel_workbench_files(request: Request, path: str = ""):
         media_type=_media_type(rel),
         headers={**_NO_STORE, "X-Channel-Board": "1"},
     )
+
+
+@router.api_route("/api/workbench-shortlist", methods=["GET", "POST"])
+@router.api_route("/channel/api/workbench-shortlist", methods=["GET", "POST"])
+async def channel_workbench_shortlist_api(request: Request):
+    """比货勾选 → 加入任务台短名单（云端可写；按登录身份分桶）。"""
+    if not _cookie_ok(request):
+        raise HTTPException(status_code=401, detail="未登录")
+    from cloud_deploy.cloud_api import channel_workbench_shortlist as wbs
+
+    owner = _shortlist_owner(request)
+    if request.method == "GET":
+        return JSONResponse(wbs.list_shortlist(owner), headers=_NO_STORE)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    action = str(body.get("action") or "add").strip().lower()
+    if action == "remove":
+        payload = wbs.remove_item(owner, str(body.get("goods_id") or ""))
+    else:
+        rows = body.get("items")
+        if not isinstance(rows, list):
+            one = {
+                k: body.get(k)
+                for k in (
+                    "goods_id",
+                    "title",
+                    "image_url",
+                    "cover",
+                    "scene_l2",
+                    "scene_l3",
+                    "sum_delta_7d",
+                    "sold_num",
+                    "note",
+                    "source",
+                )
+            }
+            rows = [one] if one.get("goods_id") else []
+        payload = wbs.add_items(owner, rows)
+    code = 200 if payload.get("ok") else 400
+    return JSONResponse(payload, status_code=code, headers=_NO_STORE)
 
 
 @router.get("/api/goods")
