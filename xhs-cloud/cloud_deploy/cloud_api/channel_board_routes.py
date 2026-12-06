@@ -1444,11 +1444,50 @@ def channel_board_files(request: Request, path: str = ""):
 @router.api_route("/workbench/api", methods=["GET", "POST"])
 @router.api_route("/channel/workbench/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
 @router.api_route("/channel/workbench/api", methods=["GET", "POST"])
-def channel_workbench_api_stub(request: Request, path: str = ""):
-    """云端任务台只读：动态写/钻 API 一律 stub，避免假绿。"""
+async def channel_workbench_api_stub(request: Request, path: str = ""):
+    """云端任务台：默认只读 stub；关心货 shortlist 例外（与 /api/workbench-shortlist 同源）。"""
     p = _ui_prefix(request)
     if not _cookie_ok(request):
         return RedirectResponse(url=f"{p}/", status_code=302)
+    rel = (path or "").strip().lstrip("/")
+    # 旧壳把 /api/workbench-shortlist 改写成 /workbench/api/workbench-shortlist
+    if rel == "workbench-shortlist" or rel.startswith("workbench-shortlist?"):
+        from cloud_deploy.cloud_api import channel_workbench_shortlist as wbs
+
+        owner = _shortlist_owner(request)
+        if request.method == "GET":
+            return JSONResponse(wbs.list_shortlist(owner), headers=_NO_STORE)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        action = str(body.get("action") or "add").strip().lower()
+        if action == "remove":
+            payload = wbs.remove_item(owner, str(body.get("goods_id") or ""))
+        else:
+            rows = body.get("items")
+            if not isinstance(rows, list):
+                one = {
+                    k: body.get(k)
+                    for k in (
+                        "goods_id",
+                        "title",
+                        "image_url",
+                        "cover",
+                        "scene_l2",
+                        "scene_l3",
+                        "sum_delta_7d",
+                        "sold_num",
+                        "note",
+                        "source",
+                    )
+                }
+                rows = [one] if one.get("goods_id") else []
+            payload = wbs.add_items(owner, rows)
+        code = 200 if payload.get("ok") else 400
+        return JSONResponse(payload, status_code=code, headers=_NO_STORE)
     return JSONResponse(
         {
             "ok": False,
