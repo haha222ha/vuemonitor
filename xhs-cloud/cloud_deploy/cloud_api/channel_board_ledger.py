@@ -26,12 +26,13 @@ _SPARK_LRU_CAP = 4
 _PAGE_LRU_CAP = 16
 _FILTER_ORDER_CAP = 6  # 同筛深翻页复用候选序（禁每次扫 26 万）
 _SHARD_LOAD_WORKERS = 2  # 小机并行降压，避免建旁路/深页尖峰 OOM
-_INDEX_FILE = ".ledger_index_v9.pkl"
-_INDEX_VER = 9
+_INDEX_FILE = ".ledger_index_v10.pkl"
+_INDEX_VER = 10
 _LEAN_PROJECTION = "lean"
 # v3：比货目录补 shelf_time / shop_sales / fans_count / shop_fans
 # v4：店粉/店销归一整数（fans_n / shop_sales_n）便于筛选
-_LEAN_FILE_VER = 4
+# v5：店铺粉丝/店销稀疏观测窗增量（设计包42；非日更）
+_LEAN_FILE_VER = 5
 _LEAN_BUILD_GUARD = threading.Lock()
 _LEAN_BUILD_LOCKS: dict[str, threading.Lock] = {}
 
@@ -67,6 +68,14 @@ _LEAN_KEYS = (
     "shop_sales",
     "fans_count",
     "shop_fans",
+    "shop_fans_delta",
+    "shop_sales_delta",
+    "shop_fans_delta_30d",
+    "shop_sales_delta_30d",
+    "shop_metrics_span_days",
+    "shop_metrics_from",
+    "shop_metrics_to",
+    "shop_metrics_fresh_days",
     "fit_domestic",
     "fit_pinterest",
     "content_bucket",
@@ -184,6 +193,10 @@ def _build_index(latest: str) -> dict[str, Any]:
     price: list[float] = []
     fans_n: list[int] = []
     shop_sales_n: list[int] = []
+    shop_fans_delta: list[int] = []
+    shop_sales_delta: list[int] = []
+    shop_fans_delta_30d: list[float] = []
+    shop_sales_delta_30d: list[float] = []
     shard_of: list[int] = []
     local_of: list[int] = []
     gid_to_pos: dict[str, int] = {}
@@ -229,6 +242,30 @@ def _build_index(latest: str) -> dict[str, Any]:
             except (TypeError, ValueError):
                 price_i = 0.0
             fn_i, ss_i = _count_n(it)
+            try:
+                sfd_i = int(it["shop_fans_delta"]) if it.get("shop_fans_delta") is not None else None
+            except (TypeError, ValueError):
+                sfd_i = None
+            try:
+                ssd_i = int(it["shop_sales_delta"]) if it.get("shop_sales_delta") is not None else None
+            except (TypeError, ValueError):
+                ssd_i = None
+            try:
+                sfd30_i = (
+                    float(it["shop_fans_delta_30d"])
+                    if it.get("shop_fans_delta_30d") is not None
+                    else None
+                )
+            except (TypeError, ValueError):
+                sfd30_i = None
+            try:
+                ssd30_i = (
+                    float(it["shop_sales_delta_30d"])
+                    if it.get("shop_sales_delta_30d") is not None
+                    else None
+                )
+            except (TypeError, ValueError):
+                ssd30_i = None
             sold.append(sold_i)
             d1.append(d1_i)
             d3.append(d3_i)
@@ -241,6 +278,10 @@ def _build_index(latest: str) -> dict[str, Any]:
             price.append(price_i)
             fans_n.append(fn_i)
             shop_sales_n.append(ss_i)
+            shop_fans_delta.append(-(10**18) if sfd_i is None else sfd_i)
+            shop_sales_delta.append(-(10**18) if ssd_i is None else ssd_i)
+            shop_fans_delta_30d.append(-1e18 if sfd30_i is None else sfd30_i)
+            shop_sales_delta_30d.append(-1e18 if ssd30_i is None else ssd30_i)
             shard_of.append(si)
             local_of.append(li)
 
@@ -259,6 +300,22 @@ def _build_index(latest: str) -> dict[str, Any]:
     order_fans = sorted(range(n), key=lambda i: (fans_n[i], d7[i], sold[i]), reverse=True)
     order_shopsales = sorted(
         range(n), key=lambda i: (shop_sales_n[i], d7[i], sold[i]), reverse=True
+    )
+    order_shopfansdelta = sorted(
+        range(n), key=lambda i: (shop_fans_delta[i], d7[i], sold[i]), reverse=True
+    )
+    order_shopsalesdelta = sorted(
+        range(n), key=lambda i: (shop_sales_delta[i], d7[i], sold[i]), reverse=True
+    )
+    order_shopfansdelta30 = sorted(
+        range(n),
+        key=lambda i: (shop_fans_delta_30d[i], shop_fans_delta[i], sold[i]),
+        reverse=True,
+    )
+    order_shopsalesdelta30 = sorted(
+        range(n),
+        key=lambda i: (shop_sales_delta_30d[i], shop_sales_delta[i], sold[i]),
+        reverse=True,
     )
 
     def _sold_gr(di: int, si: int) -> float:
@@ -316,6 +373,10 @@ def _build_index(latest: str) -> dict[str, Any]:
         "price": price,
         "fans_n": fans_n,
         "shop_sales_n": shop_sales_n,
+        "shop_fans_delta": shop_fans_delta,
+        "shop_sales_delta": shop_sales_delta,
+        "shop_fans_delta_30d": shop_fans_delta_30d,
+        "shop_sales_delta_30d": shop_sales_delta_30d,
         "shard_of": shard_of,
         "local_of": local_of,
         "gid_to_pos": gid_to_pos,
@@ -330,6 +391,10 @@ def _build_index(latest: str) -> dict[str, Any]:
             "a3": order_a3,
             "fans": order_fans,
             "shopsales": order_shopsales,
+            "shopfansdelta": order_shopfansdelta,
+            "shopsalesdelta": order_shopsalesdelta,
+            "shopfansdelta30": order_shopfansdelta30,
+            "shopsalesdelta30": order_shopsalesdelta30,
             "fansold": order_fansold,
             "gr": order_gr,
             "gr3": order_gr3,
@@ -670,6 +735,14 @@ def _filtered_order(
         sort = "fans"
     elif sort in ("shopsales", "shop_sales", "shop_sales_n", "shopSales"):
         sort = "shopsales"
+    elif sort in ("shopfansdelta", "shop_fans_delta", "shopFansDelta"):
+        sort = "shopfansdelta"
+    elif sort in ("shopsalesdelta", "shop_sales_delta", "shopSalesDelta"):
+        sort = "shopsalesdelta"
+    elif sort in ("shopfansdelta30", "shop_fans_delta_30d", "shopFansDelta30"):
+        sort = "shopfansdelta30"
+    elif sort in ("shopsalesdelta30", "shop_sales_delta_30d", "shopSalesDelta30"):
+        sort = "shopsalesdelta30"
     elif sort in ("fansold", "fansSold", "fans_sold"):
         sort = "fansold"
     elif sort in ("gr3", "soldGr3", "amountGr3"):
