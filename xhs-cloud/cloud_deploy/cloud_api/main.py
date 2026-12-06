@@ -1807,6 +1807,11 @@ class WebBfAckBody(BaseModel):
     note: str = ""
 
 
+class WebBfRequeueBody(BaseModel):
+    batch_id: str = ""
+    force_all: bool = False
+
+
 @app.get("/api/v1/sync/web-bf-status")
 @app.get("/api/v1/sync/web-bf-queue")
 def sync_web_bf_status(_: None = Depends(verify_sync_key)):
@@ -1839,6 +1844,17 @@ def sync_web_bf_claim(body: WebBfClaimBody, _: None = Depends(verify_sync_key)):
         body.worker_id,
         batch_id=body.batch_id or None,
         ttl_sec=body.ttl_sec,
+    )
+
+
+@app.post("/api/v1/sync/web-bf-requeue")
+def sync_web_bf_requeue(body: WebBfRequeueBody, _: None = Depends(verify_sync_key)):
+    """卡住的 claimed → pending（TTL 兜底或 force_all）。"""
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.requeue_claimed(
+        batch_id=body.batch_id or None,
+        force_all=bool(body.force_all),
     )
 
 

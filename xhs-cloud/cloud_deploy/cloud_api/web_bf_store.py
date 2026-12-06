@@ -71,7 +71,33 @@ def _save_json(path: str, data: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _parse_claimed_ts(row: dict[str, Any]) -> float:
+    """claimed_at / created_at → epoch；解析失败返回 0。"""
+    for key in ("claimed_at", "created_at"):
+        raw = str(row.get(key) or "").strip()
+        if not raw:
+            continue
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                return time.mktime(time.strptime(raw[:19], fmt))
+            except Exception:
+                continue
+    return 0.0
+
+
+def _requeue_row(row: dict[str, Any], *, reason: str = "") -> None:
+    row["status"] = "pending"
+    row["claimed_by"] = ""
+    row["claimed_at"] = ""
+    row["expires_at"] = ""
+    row["expires_ts"] = 0
+    row["requeued_at"] = _now()
+    if reason:
+        row["requeue_reason"] = str(reason)[:120]
+
+
 def _expire_stale(batches: dict[str, Any]) -> int:
+    """TTL 到期回 pending。expires_ts=0 的旧 claimed：按 claimed_at+ttl 兜底，再不行按 2h。"""
     n = 0
     now_ts = time.time()
     for _bid, row in list(batches.items()):
@@ -80,28 +106,89 @@ def _expire_stale(batches: dict[str, Any]) -> int:
         if str(row.get("status") or "") != "claimed":
             continue
         exp = float(row.get("expires_ts") or 0)
-        if exp and now_ts > exp:
-            row["status"] = "pending"
-            row["claimed_by"] = ""
-            row["claimed_at"] = ""
-            row["expires_at"] = ""
-            row["expires_ts"] = 0
-            row["requeued_at"] = _now()
+        ttl = max(300, int(row.get("ttl_sec") or 7200))
+        if not exp:
+            # 旧批/中断批：无过期戳 → 用领取时间 + ttl；再无则默认 2h 前即过期
+            base = _parse_claimed_ts(row)
+            exp = (base + ttl) if base else (now_ts - 1)
+        if now_ts > exp:
+            _requeue_row(row, reason="ttl_expire")
             n += 1
     return n
 
 
-def status_summary() -> dict[str, Any]:
+def requeue_claimed(
+    *,
+    batch_id: str | None = None,
+    force_all: bool = False,
+) -> dict[str, Any]:
+    """把卡住的 claimed 退回 pending，供从机再领。
+
+    - 默认：只跑 TTL/_expire_stale（含 expires_ts=0 旧批兜底）
+    - force_all=True：全部 claimed 强制回队
+    - batch_id：只退指定批
+    """
+    want = str(batch_id or "").strip()
     with _lock:
         q = _load_json(_queue_path(), _empty_queue())
         batches = q.setdefault("batches", {})
-        _expire_stale(batches)
+        expired = _expire_stale(batches)
+        forced = 0
+        details: list[dict[str, Any]] = []
+        for bid, row in list(batches.items()):
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("status") or "") != "claimed":
+                continue
+            if want and bid != want:
+                continue
+            if not want and not force_all:
+                continue
+            who = str(row.get("claimed_by") or "")
+            _requeue_row(row, reason="force_requeue")
+            forced += 1
+            details.append({"batch_id": bid, "n": int(row.get("n") or 0), "was_claimed_by": who})
+        _save_json(_queue_path(), q)
         counts = {"pending": 0, "claimed": 0, "done": 0, "other": 0}
         for b in batches.values():
             if not isinstance(b, dict):
                 continue
             st = str(b.get("status") or "other")
             counts[st if st in counts else "other"] += 1
+        return {
+            "ok": True,
+            "expired_ttl": expired,
+            "forced": forced,
+            "queue": counts,
+            "batches": details[:20],
+        }
+
+
+def status_summary() -> dict[str, Any]:
+    with _lock:
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        expired = _expire_stale(batches)
+        counts = {"pending": 0, "claimed": 0, "done": 0, "other": 0}
+        batch_brief: list[dict[str, Any]] = []
+        for bid, b in batches.items():
+            if not isinstance(b, dict):
+                continue
+            st = str(b.get("status") or "other")
+            counts[st if st in counts else "other"] += 1
+            batch_brief.append(
+                {
+                    "batch_id": bid,
+                    "status": st,
+                    "n": int(b.get("n") or 0),
+                    "claimed_by": b.get("claimed_by") or "",
+                    "claimed_at": b.get("claimed_at") or "",
+                    "expires_at": b.get("expires_at") or "",
+                    "expires_ts": float(b.get("expires_ts") or 0),
+                    "note": str(b.get("note") or "")[:80],
+                }
+            )
+        batch_brief.sort(key=lambda x: str(x.get("claimed_at") or x.get("batch_id") or ""))
         idx = _load_json(_results_index_path(), _empty_index())
         res_counts = {"pending": 0, "imported": 0, "import_failed": 0, "other": 0}
         for r in (idx.get("results") or {}).values():
@@ -119,6 +206,8 @@ def status_summary() -> dict[str, Any]:
             "queue": counts,
             "results": res_counts,
             "batch_n": len(batches),
+            "expired_ttl": expired,
+            "batches": batch_brief[:30],
         }
 
 
