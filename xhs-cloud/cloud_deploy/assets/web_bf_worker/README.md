@@ -1,5 +1,5 @@
 # web_bf_worker 云落地资源
 
-- 页面: `/web-bf/worker`
-- 包: `/web-bf/worker-pack.zip`
-- 深链: 见 prompt_deeplink.txt
+- 页面: `/web-bf/worker`（自含 Prompt/env，不跳转 Cursor）
+- 全量包: `/web-bf/worker-pack-full.zip`
+- PROMPT: `/assets/web_bf_worker/PROMPT.txt`
