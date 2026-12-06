@@ -1934,11 +1934,25 @@ def web_bf_worker_pack_zip():
     )
 
 
+@app.get("/web-bf/worker-pack-full.zip")
+def web_bf_worker_pack_full_zip():
+    """公开下载从机全量可采包（采集脚本子集 + 跨平台挂机；仍无 Sync-Key/Cookie）。"""
+    path = _web_bf_worker_asset("pack_full.zip")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="worker_pack_full_missing")
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename="web_bf_worker_pack_full.zip",
+    )
+
+
 @app.get("/api/v1/sync/web-bf-worker-meta")
 def sync_web_bf_worker_meta(_: None = Depends(verify_sync_key)):
     """主电脑查看从机落地资源是否齐（需 Sync-Key）。"""
     land = _web_bf_worker_asset("index.html")
     pack = _web_bf_worker_asset("pack.zip")
+    pack_full = _web_bf_worker_asset("pack_full.zip")
     deeplink = _web_bf_worker_asset("prompt_deeplink.txt")
     link = ""
     if os.path.isfile(deeplink):
@@ -1951,9 +1965,12 @@ def sync_web_bf_worker_meta(_: None = Depends(verify_sync_key)):
         "ok": True,
         "land_url": "/web-bf/worker",
         "pack_url": "/web-bf/worker-pack.zip",
+        "pack_full_url": "/web-bf/worker-pack-full.zip",
         "land_ok": os.path.isfile(land),
         "pack_ok": os.path.isfile(pack),
+        "pack_full_ok": os.path.isfile(pack_full),
         "pack_bytes": os.path.getsize(pack) if os.path.isfile(pack) else 0,
+        "pack_full_bytes": os.path.getsize(pack_full) if os.path.isfile(pack_full) else 0,
         "deeplink_chars": len(link),
         "deeplink_preview": (link[:96] + "…") if len(link) > 96 else link,
     }
