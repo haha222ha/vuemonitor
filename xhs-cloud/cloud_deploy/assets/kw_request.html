@@ -55,8 +55,7 @@
 
     <div id="needLogin" class="panel login-box" hidden>
       <p>需要先登录选品作战台会员账号。</p>
-      <p class="hint" id="loginHint">正在打开顶层登录门…</p>
-      <p><a id="loginLink" href="/channel/" target="_top" rel="noopener">去登录（整页打开，避免双导航）</a></p>
+      <p><a id="loginLink" href="/channel/hub/?view=kw_request" target="_top" rel="noopener">整页登录后回来</a></p>
     </div>
 
     <div id="mainApp" hidden>
@@ -96,42 +95,28 @@
   var listBox = document.getElementById("listBox");
   var refreshBtn = document.getElementById("refreshBtn");
   var loginLink = document.getElementById("loginLink");
-  var loginHint = document.getElementById("loginHint");
 
-  function hubReturnPath() {
-    var host = String(location.hostname || "").toLowerCase();
-    var onChannelHost = host === "channel.xhs365.cn" || host.indexOf("channel.") === 0;
-    // 登录后门：回到 Hub「提交搜词」，禁止再嵌一层
-    if (onChannelHost && !/\/channel\//.test(location.pathname || "")) {
-      return "/hub/?view=kw_request";
-    }
-    return "/channel/hub/?view=kw_request";
-  }
-
-  function loginGateUrl() {
-    var next = hubReturnPath();
-    var host = String(location.hostname || "").toLowerCase();
-    var onChannelHost = host === "channel.xhs365.cn" || host.indexOf("channel.") === 0;
-    var gate = (onChannelHost && !/\/channel\//.test(location.pathname || "")) ? "/" : "/channel/";
-    return gate + (gate.indexOf("?") >= 0 ? "&" : "?") + "next=" + encodeURIComponent(next);
-  }
-
-  function breakToLogin() {
-    var url = loginGateUrl();
-    try { loginLink.href = url; } catch (e0) {}
+  function breakOutToLogin() {
+    var dest = "/channel/hub/?view=kw_request";
     try {
-      if (window.top && window.top !== window.self) {
-        if (loginHint) loginHint.textContent = "检测到嵌在作战台内，正在整页打开登录（避免双左侧栏）…";
-        window.top.location.href = url;
-        return true;
+      if (!/\/channel\//.test(location.pathname || "") && !/channel\./i.test(location.hostname || "")) {
+        dest = "/hub/?view=kw_request";
       }
+    } catch (e0) {}
+    try {
+      loginLink.href = dest;
+      loginLink.setAttribute("target", "_top");
     } catch (e1) {}
-    try { location.href = url; return true; } catch (e2) {}
-    return false;
+    try {
+      (window.top || window).location.replace(dest);
+    } catch (e2) {
+      location.replace(dest);
+    }
   }
-
   try {
-    loginLink.href = loginGateUrl();
+    loginLink.href = (/channel\./i.test(location.hostname) || /\/channel\//.test(location.pathname))
+      ? "/channel/hub/?view=kw_request"
+      : "/hub/?view=kw_request";
     loginLink.setAttribute("target", "_top");
   } catch (e) {}
 
@@ -215,17 +200,16 @@
       rows + "</tbody></table>";
   }
 
-  function showNeedLogin() {
-    mainApp.hidden = true;
-    needLogin.hidden = false;
-    // iframe 内禁止再打开 /channel/（会叠第二套左侧栏）→ 整页跳出
-    breakToLogin();
-  }
-
   function loadMine() {
     return api("/api/v1/member/keyword-requests?limit=50").then(function (data) {
       if (data._http === 401 || data._http === 403) {
-        showNeedLogin();
+        mainApp.hidden = true;
+        needLogin.hidden = false;
+        /* iframe 内不要嵌登录门/Hub，直接顶层跳回 */
+        if (window.self !== window.top) {
+          breakOutToLogin();
+          return;
+        }
         return;
       }
       needLogin.hidden = true;
@@ -257,8 +241,10 @@
     }).then(function (data) {
       submitBtn.disabled = false;
       if (data._http === 401 || data._http === 403) {
+        mainApp.hidden = true;
+        needLogin.hidden = false;
         setToast("未登录", "err");
-        showNeedLogin();
+        if (window.self !== window.top) breakOutToLogin();
         return;
       }
       if (!data._okHttp) {

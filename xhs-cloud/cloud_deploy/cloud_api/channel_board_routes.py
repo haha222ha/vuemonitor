@@ -580,7 +580,7 @@ summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
 <p class="hint">没有账号？可先到 <a href="/member" target="_blank" rel="noopener">会员中心</a> 开通；客服发的授权码也可直接在此登录。</p>
 <details>
   <summary>运维密码（本机内部兜底）</summary>
-  <form method="post" action="__PREFIX__/login" style="margin-top:12px">
+  <form method="post" action="__PREFIX__/login" target="_top" style="margin-top:12px">
     <label for="opsPassword">访问密码</label>
     <input id="opsPassword" name="password" type="password" placeholder="运维一门一密" autocomplete="off"/>
     <button class="btn" type="submit">密码进入</button>
@@ -628,20 +628,6 @@ summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
       clearErr();
     });
   });
-  function safeNext(){
-    try{
-      var n=new URLSearchParams(location.search).get('next')||'';
-      n=String(n||'').trim();
-      if(!n) return '__PREFIX__/hub/';
-      // 仅允许站内相对路径，防开放重定向
-      if(n.indexOf('://')>=0 || n.indexOf('//')===0) return '__PREFIX__/hub/';
-      if(n.charAt(0)!=='/') return '__PREFIX__/hub/';
-      if(n.indexOf('/login')>=0) return '__PREFIX__/hub/';
-      return n;
-    }catch(_e){
-      return '__PREFIX__/hub/';
-    }
-  }
   async function postLogin(url, body, btn){
     clearErr();
     setBusy(btn, true);
@@ -659,12 +645,14 @@ summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
         if(Array.isArray(detail)) detail=detail.map(function(x){return x.msg||JSON.stringify(x);}).join('; ');
         throw new Error(String(detail));
       }
-      // 若在 iframe 内登录，强制顶层跳转，避免画中画双导航
-      var dest=safeNext();
+      /* 禁止在 iframe 内再开一层 Hub（会出现双左侧栏） */
+      var dest='__PREFIX__/hub/';
       try{
-        if(window.top && window.top!==window.self){ window.top.location.href=dest; return; }
-      }catch(_t){}
-      location.href=dest;
+        var n=new URLSearchParams(location.search||'').get('next')||'';
+        if(n && n.charAt(0)==='/' && n.indexOf('//')<0) dest=n;
+      }catch(_n){}
+      try{ (window.top||window).location.href=dest; }
+      catch(_t){ location.href=dest; }
     }catch(e){
       showErr(e&&e.message?e.message:'登录失败');
       setBusy(btn, false);
@@ -1436,6 +1424,22 @@ async def channel_login(request: Request):
 def channel_board_files(request: Request, path: str = ""):
     p = _ui_prefix(request)
     if not _cookie_ok(request):
+        # embed/iframe 内禁止 302 登录门（会嵌套出双侧栏）；整页顶出登录
+        embed = (request.query_params.get("embed") or "") == "1"
+        dest_hdr = (request.headers.get("sec-fetch-dest") or "").lower()
+        if embed or dest_hdr == "iframe":
+            next_url = f"{p}/hub/?view=kw_request" if "kw_request" in (path or "") else f"{p}/hub/"
+            safe_next = next_url.replace("\\", "\\\\").replace("'", "\\'")
+            html = (
+                "<!DOCTYPE html><html><head><meta charset='utf-8'/>"
+                "<title>需要登录</title></head><body>"
+                "<p style='font:14px sans-serif;padding:24px'>需要登录选品作战台…</p>"
+                "<script>(function(){var u='"
+                + safe_next
+                + "';try{(window.top||window).location.replace(u);}catch(e){location.replace(u);}})();</script>"
+                "</body></html>"
+            )
+            return HTMLResponse(html, headers={**_NO_STORE, "X-Channel-Board": "1"})
         return RedirectResponse(url=f"{p}/", status_code=302)
     slash = _trailing_slash_redirect(request, p, "board")
     if slash is not None:
