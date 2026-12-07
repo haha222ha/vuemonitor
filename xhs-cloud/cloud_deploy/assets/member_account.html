@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>我的会员 · 授权查询</title>
+  <meta name="robots" content="noindex" />
+  <!--
+    独立静态页：只做身份 / 授权时长 / 改密 / 授权码续费。
+    不挂载「选品 AI 顾问」会员中心（/member）的样例与报告壳。
+  -->
+  <style>
+    :root{
+      --bg:#eef3f8;--card:#fff;--text:#101828;--muted:#3d4f63;--line:#c5d0dc;
+      --accent:#14708f;--accent-deep:#0a4f66;--accent-soft:#e2f3f8;
+      --ok:#0d7a5f;--warn:#8a5a12;--err:#b12e3c;
+      --radius:14px;--shadow:0 10px 28px rgba(16,24,40,.06);
+      --font:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;min-height:100vh;font-family:var(--font);color:var(--text);
+      background:radial-gradient(900px 360px at 12% -10%,rgba(20,112,143,.10),transparent 55%),
+                 linear-gradient(180deg,#f7fafc,var(--bg));
+      -webkit-font-smoothing:antialiased;
+    }
+    .wrap{max-width:560px;margin:0 auto;padding:28px 18px 48px}
+    .top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+    .eyebrow{margin:0;font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--accent);text-transform:uppercase}
+    h1{margin:4px 0 0;font-size:1.45rem;font-weight:800;letter-spacing:-.02em}
+    .link{
+      color:var(--accent-deep);font-weight:700;font-size:13px;text-decoration:none;
+      border-bottom:1px solid rgba(20,112,143,.35);
+    }
+    .link:hover{color:var(--accent)}
+    .card{
+      background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+      box-shadow:var(--shadow);padding:20px 18px;margin:0 0 14px;
+    }
+    .card h2{margin:0 0 6px;font-size:15px;font-weight:800}
+    .hint{margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.5}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    @media(max-width:480px){.grid{grid-template-columns:1fr}}
+    .stat{background:#f7fafc;border:1px solid #e8eef4;border-radius:12px;padding:12px}
+    .stat .v{font-size:18px;font-weight:800;word-break:break-all}
+    .stat .v.big{font-size:clamp(26px,7vw,34px);color:var(--accent);line-height:1.1}
+    .stat .l{margin-top:4px;font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.02em}
+    .field{margin:0 0 12px}
+    .field label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:0 0 6px}
+    input{
+      width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
+      background:#f8fbfd;color:var(--text);font:inherit;
+    }
+    input:focus{outline:2px solid rgba(20,112,143,.25);border-color:rgba(20,112,143,.45)}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .btn{
+      appearance:none;border:0;border-radius:10px;padding:11px 14px;font:inherit;font-weight:800;
+      cursor:pointer;background:var(--accent);color:#fff;
+    }
+    .btn:disabled{opacity:.6;cursor:wait}
+    .btn.ghost{background:#fff;color:var(--accent-deep);border:1px solid var(--line)}
+    .btn.block{width:100%}
+    .msg{display:none;margin:0 0 12px;padding:10px 12px;border-radius:10px;font-size:13px;line-height:1.45}
+    .msg.on{display:block}
+    .msg.ok{background:#e8f7f1;border:1px solid #b7e4d4;color:var(--ok)}
+    .msg.warn{background:#fff6e8;border:1px solid #f0d4a8;color:var(--warn)}
+    .msg.err{background:#fdecee;border:1px solid #f3c4cb;color:var(--err)}
+    .badge{
+      display:inline-block;padding:3px 8px;border-radius:999px;font-size:12px;font-weight:800;
+      background:var(--accent-soft);color:var(--accent-deep);
+    }
+    .badge.off{background:#fdecee;color:var(--err)}
+    details{margin-top:8px}
+    summary{cursor:pointer;color:var(--accent-deep);font-weight:750;font-size:13px}
+    .foot{margin-top:18px;font-size:12px;color:var(--muted);line-height:1.5;text-align:center}
+    .hidden{display:none !important}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <p class="eyebrow">选品作战台 · 独立页</p>
+        <h1>我的会员</h1>
+      </div>
+      <a class="link" href="/hub/?view=ops">← 返回作战台</a>
+    </div>
+
+    <div id="msg" class="msg" role="status"></div>
+
+    <section id="loginCard" class="card">
+      <h2>登录查询</h2>
+      <p class="hint">与作战台同一套会员账号。登录后可查看授权剩余天数、到期日，并修改密码。</p>
+      <div class="field"><label for="loginUser">用户名</label><input id="loginUser" autocomplete="username" /></div>
+      <div class="field"><label for="loginPass">密码</label><input id="loginPass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()" /></div>
+      <button class="btn block" id="btnLogin" type="button" onclick="doLogin()">登录并查看授权</button>
+      <details>
+        <summary>用授权码登录</summary>
+        <div class="field" style="margin-top:12px"><label for="loginCode">授权码</label><input id="loginCode" placeholder="XHS-XXXX-…" autocomplete="off" /></div>
+        <button class="btn ghost block" type="button" onclick="doLoginCode()">授权码登录</button>
+      </details>
+    </section>
+
+    <section id="dashCard" class="card hidden">
+      <div class="row" style="justify-content:space-between;margin-bottom:12px">
+        <h2 style="margin:0">授权信息</h2>
+        <span id="statusBadge" class="badge">—</span>
+      </div>
+      <div class="grid" id="profileGrid"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn ghost" type="button" onclick="reloadProfile()">刷新</button>
+        <button class="btn ghost" type="button" onclick="doLogout()">退出登录</button>
+      </div>
+    </section>
+
+    <section id="securityCard" class="card hidden">
+      <h2>修改密码</h2>
+      <p class="hint">设置后可用新密码登录作战台与本页。记得旧密码时请填写「当前密码」。</p>
+      <div class="field"><label for="pwdCurrent">当前密码（可选）</label><input id="pwdCurrent" type="password" autocomplete="current-password" /></div>
+      <div class="field"><label for="pwdNew">新密码（至少 6 位）</label><input id="pwdNew" type="password" autocomplete="new-password" onkeydown="if(event.key==='Enter')doChangePassword()" /></div>
+      <button class="btn block" type="button" onclick="doChangePassword()">保存新密码</button>
+    </section>
+
+    <section id="renewCard" class="card hidden">
+      <h2>授权码续费</h2>
+      <p class="hint">客服私发的授权码可在此叠加天数。自助扫码开通仍走原会员购买流程。</p>
+      <div class="field"><label for="renewCode">授权码</label><input id="renewCode" placeholder="XHS-XXXX-…" autocomplete="off" /></div>
+      <button class="btn block" type="button" onclick="doRenew()">激活授权码</button>
+    </section>
+
+    <p class="foot">本页仅会员自助查询，不含 AI 样例/报告中心。<br/>AI 阅读产品入口仍为 <a class="link" href="/member">/member</a>（可选）。</p>
+  </div>
+
+<script>
+(function () {
+  var TOKEN_KEY = "xhs_member_token";
+  var DEVICE_KEY = "xhs_member_device_id";
+  var PROFILE_KEY = "xhs_member_profile";
+
+  function $(id) { return document.getElementById(id); }
+  function showMsg(text, kind) {
+    var el = $("msg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (text ? (" on " + (kind || "warn")) : "");
+  }
+  function loadToken() {
+    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
+  }
+  function saveToken(t) {
+    try { if (t) localStorage.setItem(TOKEN_KEY, t); } catch (e) {}
+  }
+  function clearToken() {
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(PROFILE_KEY);
+    } catch (e) {}
+  }
+  function deviceId() {
+    var id = "";
+    try { id = localStorage.getItem(DEVICE_KEY) || ""; } catch (e) {}
+    if (!id || id.length < 8) {
+      id = "ACCT" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      try { localStorage.setItem(DEVICE_KEY, id); } catch (e) {}
+    }
+    return id;
+  }
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function fmtTime(s) {
+    return s ? String(s).replace("T", " ").slice(0, 19) : "—";
+  }
+  async function api(path, opts) {
+    opts = opts || {};
+    var headers = { "Content-Type": "application/json" };
+    if (opts.auth) {
+      var t = loadToken();
+      if (t) headers.Authorization = "Bearer " + t;
+    }
+    var res = await fetch(path, {
+      method: opts.method || "GET",
+      credentials: "include",
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    var data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok) {
+      var detail = data && data.detail;
+      var msg = typeof detail === "string" ? detail : (res.statusText || ("HTTP " + res.status));
+      var err = new Error(msg);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  async function bootstrapCookie() {
+    if (loadToken()) return true;
+    try {
+      var data = await api("/api/v1/auth/refresh", { method: "POST", body: {} });
+      if (data.access_token) {
+        saveToken(data.access_token);
+        if (data.membership) renderProfile(data.membership);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function setLoggedIn(on) {
+    $("loginCard").classList.toggle("hidden", !!on);
+    $("dashCard").classList.toggle("hidden", !on);
+    $("securityCard").classList.toggle("hidden", !on);
+    $("renewCard").classList.toggle("hidden", !on);
+  }
+
+  function renderProfile(m) {
+    if (!m) return;
+    try { localStorage.setItem(PROFILE_KEY, JSON.stringify(m)); } catch (e) {}
+    var days = m.days_remaining != null ? m.days_remaining : m.remaining_days;
+    var active = m.is_active === true;
+    var badge = $("statusBadge");
+    badge.textContent = active ? "有效" : "已过期";
+    badge.className = "badge" + (active ? "" : " off");
+    $("profileGrid").innerHTML =
+      '<div class="stat"><div class="v">' + esc(m.username || "—") + '</div><div class="l">用户名</div></div>' +
+      '<div class="stat"><div class="v">' + esc(m.plan_label || m.plan_code || "会员") + '</div><div class="l">套餐</div></div>' +
+      '<div class="stat"><div class="v big">' + esc(days != null ? days : "—") + '</div><div class="l">剩余天数</div></div>' +
+      '<div class="stat"><div class="v">' + esc(fmtTime(m.expires_at)) + '</div><div class="l">到期时间</div></div>';
+    setLoggedIn(true);
+  }
+
+  async function reloadProfile() {
+    showMsg("");
+    try {
+      var m = await api("/api/v1/member/profile", { auth: true });
+      renderProfile(m);
+      showMsg("已刷新授权信息", "ok");
+    } catch (e) {
+      showMsg(e.message || "读取失败", "err");
+      if (e.status === 401 || e.status === 402) {
+        clearToken();
+        setLoggedIn(false);
+      }
+    }
+  }
+
+  window.doLogin = async function () {
+    showMsg("");
+    $("btnLogin").disabled = true;
+    try {
+      var data = await api("/api/v1/auth/login", {
+        method: "POST",
+        body: {
+          username: ($("loginUser").value || "").trim(),
+          password: $("loginPass").value || "",
+          device_id: deviceId(),
+          device_label: "member-account",
+        },
+      });
+      saveToken(data.access_token);
+      renderProfile(data.membership || {});
+      showMsg("登录成功", "ok");
+      await reloadProfile();
+    } catch (e) {
+      showMsg(e.message || "登录失败", "err");
+    } finally {
+      $("btnLogin").disabled = false;
+    }
+  };
+
+  window.doLoginCode = async function () {
+    showMsg("");
+    try {
+      var data = await api("/api/v1/auth/login-code", {
+        method: "POST",
+        body: {
+          auth_code: ($("loginCode").value || "").trim(),
+          device_id: deviceId(),
+          device_label: "member-account",
+        },
+      });
+      saveToken(data.access_token);
+      renderProfile(data.membership || {});
+      showMsg("授权码登录成功", "ok");
+      await reloadProfile();
+    } catch (e) {
+      showMsg(e.message || "登录失败", "err");
+    }
+  };
+
+  window.doChangePassword = async function () {
+    showMsg("");
+    var np = $("pwdNew").value || "";
+    if (np.length < 6) {
+      showMsg("新密码至少 6 位", "warn");
+      return;
+    }
+    try {
+      var res = await api("/api/v1/member/change-password", {
+        method: "POST",
+        auth: true,
+        body: {
+          current_password: $("pwdCurrent").value || "",
+          new_password: np,
+        },
+      });
+      $("pwdCurrent").value = "";
+      $("pwdNew").value = "";
+      showMsg(res.message || "密码已更新，请牢记新密码", "ok");
+    } catch (e) {
+      showMsg(e.message || "修改失败", "err");
+    }
+  };
+
+  window.doRenew = async function () {
+    showMsg("");
+    try {
+      var res = await api("/api/v1/auth/activate", {
+        method: "POST",
+        auth: true,
+        body: { auth_code: ($("renewCode").value || "").trim() },
+      });
+      if (res.membership) renderProfile(res.membership);
+      showMsg(res.message || "授权码已激活", "ok");
+      await reloadProfile();
+    } catch (e) {
+      showMsg(e.message || "激活失败", "err");
+    }
+  };
+
+  window.doLogout = async function () {
+    try { await api("/api/v1/auth/logout", { method: "POST", body: {} }); } catch (e) {}
+    clearToken();
+    setLoggedIn(false);
+    showMsg("已退出", "ok");
+  };
+
+  window.reloadProfile = reloadProfile;
+
+  (async function boot() {
+    await bootstrapCookie();
+    if (loadToken()) {
+      try {
+        await reloadProfile();
+        showMsg("");
+      } catch (e) {
+        setLoggedIn(false);
+      }
+    }
+  })();
+})();
+</script>
+</body>
+</html>

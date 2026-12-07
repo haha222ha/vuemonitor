@@ -359,6 +359,20 @@ def member_portal_page():
     )
 
 
+@app.get("/account", response_class=HTMLResponse)
+@app.get("/account/", response_class=HTMLResponse)
+def member_account_page():
+    """独立静态「我的会员」：授权查询/改密/授权码续费；不挂 AI 顾问 /member 壳。"""
+    path = os.path.join(_ASSETS, "member_account.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="会员查询页未部署")
+    return FileResponse(
+        path,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store, must-revalidate"},
+    )
+
+
 @app.get("/admin", response_class=HTMLResponse)
 @app.get("/admin/", response_class=HTMLResponse)
 @app.get("/admin/index.html", response_class=HTMLResponse)

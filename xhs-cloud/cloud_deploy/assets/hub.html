@@ -240,7 +240,7 @@
       <div class="sm-kicker">授权有效期</div>
       <div class="sm-main" id="sideMemberMain">—</div>
       <p class="sm-sub" id="sideMemberSub"></p>
-      <a class="sm-link" id="sideMemberLink" href="/member?from=hub#account" target="_blank" rel="noopener">我的账号</a>
+      <a class="sm-link" id="sideMemberLink" href="/account" target="_blank" rel="noopener">会员中心</a>
     </div>
     <div class="side-foot">比货共用底账 · 任务台只看关心货<br/>快捷 1–3 · Ctrl+K</div>
   </aside>
@@ -790,8 +790,8 @@
       }
     }
     if (link) {
-      link.href = "/member?from=hub#account";
-      link.textContent = days <= 14 ? "去续费" : "我的账号";
+      link.href = "/account";
+      link.textContent = days <= 14 ? "去续费 · 会员中心" : "会员中心";
     }
   }
   function loadSideMember() {
