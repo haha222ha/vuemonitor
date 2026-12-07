@@ -1791,7 +1791,7 @@ class WebBfEnqueueBody(BaseModel):
     workers: int = 3
     rotate_every: int = 0
     queue_mode: str = "mixed"
-    ttl_sec: int = 7200
+    ttl_sec: int = 43200  # 大批 2 万条默认 12h
     note: str = ""
 
 

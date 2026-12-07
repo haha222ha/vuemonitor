@@ -231,7 +231,7 @@ def enqueue_batch(
     workers: int = 3,
     rotate_every: int = 0,
     queue_mode: str = "mixed",
-    ttl_sec: int = 7200,
+    ttl_sec: int = 43200,
     note: str = "",
 ) -> dict[str, Any]:
     ids: list[str] = []
@@ -244,6 +244,14 @@ def enqueue_batch(
         ids.append(gid)
     if not ids:
         return {"ok": False, "error": "empty_goods_ids"}
+
+    # 大批次（≥5000）默认至少 12h 租约，避免 1×3 跑不完被踢
+    n_ids = len(ids)
+    ttl_use = int(ttl_sec or 0)
+    if ttl_use <= 0:
+        ttl_use = 43200 if n_ids >= 5000 else 7200
+    if n_ids >= 5000:
+        ttl_use = max(ttl_use, 43200)
 
     bid = str(batch_id or "").strip() or (
         f"wbf-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
@@ -265,9 +273,9 @@ def enqueue_batch(
             "workers": int(workers or 3),
             "rotate_every": int(rotate_every or 0),
             "queue_mode": str(queue_mode or "mixed"),
-            "ttl_sec": int(ttl_sec or 7200),
+            "ttl_sec": int(ttl_use),
             "goods_ids": ids,
-            "n": len(ids),
+            "n": n_ids,
             "created_at": _now(),
             "claimed_by": "",
             "claimed_at": "",
