@@ -1424,20 +1424,20 @@ async def channel_login(request: Request):
 def channel_board_files(request: Request, path: str = ""):
     p = _ui_prefix(request)
     if not _cookie_ok(request):
-        # embed/iframe 内禁止 302 登录门（会嵌套出双侧栏）；整页顶出登录
+        # embed/iframe 内禁止 302/顶跳登录门（会嵌套双侧栏，或把 Hub 默认比货劫持成提交搜词死循环）
         embed = (request.query_params.get("embed") or "") == "1"
         dest_hdr = (request.headers.get("sec-fetch-dest") or "").lower()
         if embed or dest_hdr == "iframe":
-            next_url = f"{p}/hub/?view=kw_request" if "kw_request" in (path or "") else f"{p}/hub/"
-            safe_next = next_url.replace("\\", "\\\\").replace("'", "\\'")
             html = (
                 "<!DOCTYPE html><html><head><meta charset='utf-8'/>"
                 "<title>需要登录</title></head><body>"
-                "<p style='font:14px sans-serif;padding:24px'>需要登录选品作战台…</p>"
-                "<script>(function(){var u='"
-                + safe_next
-                + "';try{(window.top||window).location.replace(u);}catch(e){location.replace(u);}})();</script>"
-                "</body></html>"
+                "<p style='font:14px/1.5 sans-serif;padding:24px;color:#3d4f63'>"
+                "需要登录选品作战台后，再从左侧打开本页。"
+                "<br/><a href='"
+                + (p or "/channel")
+                + "/hub/?view=ops' target='_top' rel='noopener' "
+                "style='color:#14708f;font-weight:700'>回比货入口</a>"
+                "</p></body></html>"
             )
             return HTMLResponse(html, headers={**_NO_STORE, "X-Channel-Board": "1"})
         return RedirectResponse(url=f"{p}/", status_code=302)

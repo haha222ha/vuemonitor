@@ -299,7 +299,8 @@
     ALIAS.report = "ops";
     ALIAS["4"] = "ops";
   }
-  var LIGHT = { workbench: true, vertical: true, cycle: false, kw_request: true };
+  /* kw_request 禁止预加载：未登录时 iframe 会顶跳 ?view=kw_request，把默认比货打成死循环 */
+  var LIGHT = { workbench: true, vertical: true, cycle: false, kw_request: false };
   var loaded = {};
   var view = "ops";
   var wrap = document.getElementById("frameWrap");

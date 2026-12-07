@@ -55,7 +55,8 @@
 
     <div id="needLogin" class="panel login-box" hidden>
       <p>需要先登录选品作战台会员账号。</p>
-      <p><a id="loginLink" href="/channel/hub/?view=kw_request" target="_top" rel="noopener">整页登录后回来</a></p>
+      <p><a id="loginLink" href="/channel/hub/?view=ops" target="_top" rel="noopener">回比货并登录</a></p>
+      <p class="hint" style="margin-top:10px">提交搜词需要会员登录；登录后请再点左侧「提交搜词」。</p>
     </div>
 
     <div id="mainApp" hidden>
@@ -96,27 +97,11 @@
   var refreshBtn = document.getElementById("refreshBtn");
   var loginLink = document.getElementById("loginLink");
 
-  function breakOutToLogin() {
-    var dest = "/channel/hub/?view=kw_request";
-    try {
-      if (!/\/channel\//.test(location.pathname || "") && !/channel\./i.test(location.hostname || "")) {
-        dest = "/hub/?view=kw_request";
-      }
-    } catch (e0) {}
-    try {
-      loginLink.href = dest;
-      loginLink.setAttribute("target", "_top");
-    } catch (e1) {}
-    try {
-      (window.top || window).location.replace(dest);
-    } catch (e2) {
-      location.replace(dest);
-    }
-  }
+  /* 禁止 iframe 内自动 top 跳到 ?view=kw_request（会劫持 Hub 默认比货并死循环） */
   try {
     loginLink.href = (/channel\./i.test(location.hostname) || /\/channel\//.test(location.pathname))
-      ? "/channel/hub/?view=kw_request"
-      : "/hub/?view=kw_request";
+      ? "/channel/hub/?view=ops"
+      : "/hub/?view=ops";
     loginLink.setAttribute("target", "_top");
   } catch (e) {}
 
@@ -205,11 +190,6 @@
       if (data._http === 401 || data._http === 403) {
         mainApp.hidden = true;
         needLogin.hidden = false;
-        /* iframe 内不要嵌登录门/Hub，直接顶层跳回 */
-        if (window.self !== window.top) {
-          breakOutToLogin();
-          return;
-        }
         return;
       }
       needLogin.hidden = true;
@@ -244,7 +224,6 @@
         mainApp.hidden = true;
         needLogin.hidden = false;
         setToast("未登录", "err");
-        if (window.self !== window.top) breakOutToLogin();
         return;
       }
       if (!data._okHttp) {
