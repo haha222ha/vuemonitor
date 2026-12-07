@@ -2293,6 +2293,32 @@ def list_member_keyword_requests(*, limit: int = 100, status: str | None = None)
         conn.close()
 
 
+def list_member_keyword_requests_for_user(*, user_id: int, limit: int = 50) -> list:
+    """仅返回指定会员自己的关键词申请。"""
+    conn = _conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            c.execute(
+                """SELECT id, keywords, note, status, admin_note, created_at, updated_at
+                   FROM member_keyword_requests
+                   WHERE user_id = %s
+                   ORDER BY created_at DESC
+                   LIMIT %s""",
+                (int(user_id), min(max(int(limit or 50), 1), 100)),
+            )
+            rows = c.fetchall() or []
+        out = []
+        for r in rows:
+            item = dict(r)
+            item["created_at"] = _row_ts(item)
+            item["updated_at"] = _row_ts(item, "updated_at")
+            out.append(item)
+        return out
+    finally:
+        conn.close()
+
+
 def update_member_feedback(item_id: int, *, status: str | None = None, admin_note: str | None = None) -> bool:
     conn = _conn()
     try:

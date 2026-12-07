@@ -1614,6 +1614,22 @@ def list_member_keyword_requests(*, limit: int = 100, status: str | None = None)
     return [dict(r) for r in rows]
 
 
+def list_member_keyword_requests_for_user(*, user_id: int, limit: int = 50) -> list:
+    """仅返回指定会员自己的关键词申请。"""
+    conn = _conn()
+    lim = min(max(int(limit or 50), 1), 100)
+    rows = conn.execute(
+        """SELECT id, keywords, note, status, admin_note, created_at, updated_at
+           FROM member_keyword_requests
+           WHERE user_id=?
+           ORDER BY created_at DESC
+           LIMIT ?""",
+        (int(user_id), lim),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
 def update_member_feedback(item_id: int, *, status: str | None = None, admin_note: str | None = None) -> bool:
     sets = []
     params = []

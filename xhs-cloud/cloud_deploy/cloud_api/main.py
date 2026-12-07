@@ -826,11 +826,27 @@ def member_submit_keyword_request(body: MemberKeywordRequestBody, request: Reque
             client_ip=_client_ip(request),
         )
         return {
-            "message": "关键词已提交，将纳入监控总词库排队；不保证采集结果",
+            "message": "关键词已提交，将纳入监控词库排队；先小范围试采，不保证出货",
             **result,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"提交失败: {e}") from e
+
+
+@app.get("/api/v1/member/keyword-requests")
+def member_list_my_keyword_requests(
+    limit: int = 50,
+    user: dict = Depends(current_member),
+):
+    """会员查看自己提交的搜词排队（仅本人）。"""
+    try:
+        items = db.list_member_keyword_requests_for_user(
+            user_id=int(user["id"]),
+            limit=min(max(int(limit or 50), 1), 100),
+        )
+        return {"ok": True, "items": items}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"读取失败: {e}") from e
 
 
 @app.post("/api/v1/member/custom-analysis/submit")
