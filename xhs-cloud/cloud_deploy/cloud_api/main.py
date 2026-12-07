@@ -1801,6 +1801,13 @@ class WebBfClaimBody(BaseModel):
     ttl_sec: int | None = None
 
 
+class WebBfHeartbeatBody(BaseModel):
+    worker_id: str = "worker"
+    batch_id: str
+    done: int = 0
+    total: int = 0
+
+
 class WebBfAckBody(BaseModel):
     result_id: str
     ok: bool = True
@@ -1844,6 +1851,19 @@ def sync_web_bf_claim(body: WebBfClaimBody, _: None = Depends(verify_sync_key)):
         body.worker_id,
         batch_id=body.batch_id or None,
         ttl_sec=body.ttl_sec,
+    )
+
+
+@app.post("/api/v1/sync/web-bf-heartbeat")
+def sync_web_bf_heartbeat(body: WebBfHeartbeatBody, _: None = Depends(verify_sync_key)):
+    """从机采集中心跳续租：大批次以「采完上传」结案，不靠开跑钟点死掐。"""
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.heartbeat_batch(
+        body.worker_id,
+        batch_id=body.batch_id,
+        done=int(body.done or 0),
+        total=int(body.total or 0),
     )
 
 

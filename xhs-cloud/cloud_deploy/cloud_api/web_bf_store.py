@@ -85,22 +85,50 @@ def _parse_claimed_ts(row: dict[str, Any]) -> float:
     return 0.0
 
 
+# 大批次：不以「开跑钟点」死掐；Mac 心跳续租，上传完成即结案
+DEFAULT_IDLE_GRACE_SEC = 3600  # 有心跳后：1h 无心跳才当挂机死了
+DEFAULT_COMPAT_GRACE_SEC = 43200  # 旧从机无心跳：最多从领取起 12h
+DEFAULT_ABS_MAX_SEC = 7 * 86400  # 绝对天花板 7 天
+
+
 def _requeue_row(row: dict[str, Any], *, reason: str = "") -> None:
     row["status"] = "pending"
     row["claimed_by"] = ""
     row["claimed_at"] = ""
     row["expires_at"] = ""
     row["expires_ts"] = 0
+    row["last_heartbeat_at"] = ""
+    row["last_heartbeat_ts"] = 0
     row["requeued_at"] = _now()
     if reason:
         row["requeue_reason"] = str(reason)[:120]
 
 
-def _expire_stale(batches: dict[str, Any]) -> int:
-    """TTL 到期回 pending。expires_ts=0 的旧 claimed：按 claimed_at+ttl 兜底，再不行按 2h。
+def _lease_mode_of(row: dict[str, Any]) -> str:
+    mode = str(row.get("lease_mode") or "").strip().lower()
+    if mode in ("heartbeat", "until_upload", "until_done", "ttl"):
+        return mode
+    n = int(row.get("n") or 0)
+    # 大批默认：采完上传结案（心跳续租）
+    return "heartbeat" if n >= 5000 else "ttl"
 
-    另：若 enqueue 写了更长 ttl_sec，而旧从机 claim 时压短了 expires_ts，这里按
-    claimed_at+batch.ttl_sec 回正（大批 5000 默认 6h）。
+
+def _set_expires(row: dict[str, Any], exp_ts: float) -> None:
+    row["expires_ts"] = float(exp_ts)
+    row["expires_at"] = time.strftime(
+        "%Y-%m-%d %H:%M:%S", time.localtime(float(exp_ts))
+    )
+
+
+def _expire_stale(batches: dict[str, Any]) -> int:
+    """回收卡住的 claimed。
+
+    - 小批 ttl：按 expires_ts / claimed_at+ttl
+    - 大批 heartbeat/until_upload：不靠开跑钟点掐死；
+      有心跳 → 距上次心跳超过 idle_grace 才回队；
+      无心跳（旧从机）→ 距领取超过 compat_grace（默认 12h）；
+      另有 abs_max（默认 7 天）绝对天花板。
+    上传 zip 会把 status=done，自然结束租约。
     """
     n = 0
     now_ts = time.time()
@@ -109,19 +137,40 @@ def _expire_stale(batches: dict[str, Any]) -> int:
             continue
         if str(row.get("status") or "") != "claimed":
             continue
+        base = _parse_claimed_ts(row)
+        mode = _lease_mode_of(row)
+        if mode in ("heartbeat", "until_upload", "until_done"):
+            abs_max = max(3600, int(row.get("abs_max_sec") or DEFAULT_ABS_MAX_SEC))
+            if base and now_ts > base + abs_max:
+                _requeue_row(row, reason="abs_max_expire")
+                n += 1
+                continue
+            hb = float(row.get("last_heartbeat_ts") or 0)
+            if hb > 0:
+                last = hb
+                grace = max(300, int(row.get("idle_grace_sec") or DEFAULT_IDLE_GRACE_SEC))
+            else:
+                last = base or (now_ts - 1)
+                grace = max(
+                    300,
+                    int(row.get("compat_grace_sec") or DEFAULT_COMPAT_GRACE_SEC),
+                )
+            want_exp = last + grace
+            _set_expires(row, want_exp)
+            if now_ts > want_exp:
+                _requeue_row(row, reason="idle_expire" if hb > 0 else "compat_grace_expire")
+                n += 1
+            continue
+
+        # 小批：经典 TTL
         exp = float(row.get("expires_ts") or 0)
         ttl = max(300, int(row.get("ttl_sec") or 7200))
-        base = _parse_claimed_ts(row)
         if base:
             want_exp = base + ttl
             if exp < want_exp:
                 exp = want_exp
-                row["expires_ts"] = want_exp
-                row["expires_at"] = time.strftime(
-                    "%Y-%m-%d %H:%M:%S", time.localtime(want_exp)
-                )
+                _set_expires(row, want_exp)
         if not exp:
-            # 旧批/中断批：无过期戳 → 用领取时间 + ttl；再无则默认 2h 前即过期
             exp = (base + ttl) if base else (now_ts - 1)
         if now_ts > exp:
             _requeue_row(row, reason="ttl_expire")
@@ -194,10 +243,14 @@ def status_summary() -> dict[str, Any]:
                     "status": st,
                     "n": int(b.get("n") or 0),
                     "ttl_sec": int(b.get("ttl_sec") or 0),
+                    "lease_mode": _lease_mode_of(b) if st == "claimed" else str(b.get("lease_mode") or ""),
                     "claimed_by": b.get("claimed_by") or "",
                     "claimed_at": b.get("claimed_at") or "",
                     "expires_at": b.get("expires_at") or "",
                     "expires_ts": float(b.get("expires_ts") or 0),
+                    "last_heartbeat_at": b.get("last_heartbeat_at") or "",
+                    "progress_done": b.get("progress_done"),
+                    "progress_total": b.get("progress_total"),
                     "note": str(b.get("note") or "")[:80],
                 }
             )
@@ -246,13 +299,14 @@ def enqueue_batch(
     if not ids:
         return {"ok": False, "error": "empty_goods_ids"}
 
-    # 大批次（≥5000）默认至少 12h 租约，避免 1×3 跑不完被踢
     n_ids = len(ids)
+    large = n_ids >= 5000
+    # 大批：租约=采完上传；ttl_sec 仅作无心跳兼容窗 / 展示，不再当「开跑必须跑完的死线」
     ttl_use = int(ttl_sec or 0)
     if ttl_use <= 0:
-        ttl_use = 43200 if n_ids >= 5000 else 7200
-    if n_ids >= 5000:
-        ttl_use = max(ttl_use, 43200)
+        ttl_use = DEFAULT_COMPAT_GRACE_SEC if large else 7200
+    if large:
+        ttl_use = max(ttl_use, DEFAULT_COMPAT_GRACE_SEC)
 
     bid = str(batch_id or "").strip() or (
         f"wbf-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
@@ -267,7 +321,7 @@ def enqueue_batch(
             "claimed",
         ):
             return {"ok": False, "error": "batch_exists", "batch_id": bid}
-        batches[bid] = {
+        row: dict[str, Any] = {
             "batch_id": bid,
             "status": "pending",
             "scheme": str(scheme or "1x3"),
@@ -284,6 +338,14 @@ def enqueue_batch(
             "expires_ts": 0,
             "note": str(note or "")[:300],
         }
+        if large:
+            row["lease_mode"] = "heartbeat"
+            row["idle_grace_sec"] = DEFAULT_IDLE_GRACE_SEC
+            row["compat_grace_sec"] = int(ttl_use)
+            row["abs_max_sec"] = DEFAULT_ABS_MAX_SEC
+        else:
+            row["lease_mode"] = "ttl"
+        batches[bid] = row
         q["batches"] = batches
         _save_json(_queue_path(), q)
     return {
@@ -292,6 +354,7 @@ def enqueue_batch(
         "n": len(ids),
         "scheme": scheme,
         "workers": int(workers or 3),
+        "lease_mode": row.get("lease_mode") or "ttl",
     }
 
 
@@ -330,16 +393,33 @@ def claim_batch(
             return {"ok": True, "claimed": 0, "batch": None}
 
         bid, row = picked
-        # 大批次（如 5000）enqueue 会写长 TTL；旧从机若仍传 7200，不得压短
-        batch_ttl = int(row.get("ttl_sec") or 7200)
-        req_ttl = int(ttl_sec) if ttl_sec is not None else batch_ttl
-        ttl = max(batch_ttl, req_ttl, 300)
-        exp_ts = time.time() + ttl
+        n_ids = int(row.get("n") or len(row.get("goods_ids") or []))
+        mode = _lease_mode_of(row)
+        if n_ids >= 5000 and mode == "ttl":
+            mode = "heartbeat"
+            row["lease_mode"] = "heartbeat"
+        now_ts = time.time()
         row["status"] = "claimed"
         row["claimed_by"] = wid
         row["claimed_at"] = _now()
-        row["expires_ts"] = exp_ts
-        row["expires_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp_ts))
+        row["last_heartbeat_at"] = ""
+        row["last_heartbeat_ts"] = 0
+        if mode in ("heartbeat", "until_upload", "until_done"):
+            row["lease_mode"] = mode
+            row.setdefault("idle_grace_sec", DEFAULT_IDLE_GRACE_SEC)
+            row.setdefault(
+                "compat_grace_sec",
+                max(DEFAULT_COMPAT_GRACE_SEC, int(row.get("ttl_sec") or 0) or 0),
+            )
+            row.setdefault("abs_max_sec", DEFAULT_ABS_MAX_SEC)
+            # 展示用：先按兼容窗；有心跳后改成滑动 idle_grace
+            grace = max(300, int(row.get("compat_grace_sec") or DEFAULT_COMPAT_GRACE_SEC))
+            _set_expires(row, now_ts + grace)
+        else:
+            batch_ttl = int(row.get("ttl_sec") or 7200)
+            req_ttl = int(ttl_sec) if ttl_sec is not None else batch_ttl
+            ttl = max(batch_ttl, req_ttl, 300)
+            _set_expires(row, now_ts + ttl)
         batches[bid] = row
         q["batches"] = batches
         _save_json(_queue_path(), q)
@@ -356,7 +436,67 @@ def claim_batch(
                 "claimed_by": wid,
                 "expires_at": row.get("expires_at"),
                 "n": int(row.get("n") or 0),
+                "lease_mode": row.get("lease_mode") or mode,
+                "idle_grace_sec": int(row.get("idle_grace_sec") or 0),
             },
+        }
+
+
+def heartbeat_batch(
+    worker_id: str,
+    *,
+    batch_id: str,
+    done: int = 0,
+    total: int = 0,
+) -> dict[str, Any]:
+    """从机采集中心跳：滑动续租。上传完成前可持续续，不必死守开跑钟点。"""
+    wid = str(worker_id or "").strip() or "worker"
+    bid = str(batch_id or "").strip()
+    if not bid:
+        return {"ok": False, "error": "missing_batch_id"}
+    with _lock:
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        row = batches.get(bid)
+        if not isinstance(row, dict):
+            return {"ok": False, "error": "batch_not_found"}
+        if str(row.get("status") or "") != "claimed":
+            return {
+                "ok": False,
+                "error": "not_claimed",
+                "status": row.get("status"),
+                "batch_id": bid,
+            }
+        owner = str(row.get("claimed_by") or "").strip()
+        if owner and owner != wid:
+            return {"ok": False, "error": "owner_mismatch", "claimed_by": owner}
+        now_ts = time.time()
+        row["lease_mode"] = _lease_mode_of(row)
+        if row["lease_mode"] == "ttl" and int(row.get("n") or 0) >= 5000:
+            row["lease_mode"] = "heartbeat"
+        row.setdefault("idle_grace_sec", DEFAULT_IDLE_GRACE_SEC)
+        row.setdefault("compat_grace_sec", DEFAULT_COMPAT_GRACE_SEC)
+        row.setdefault("abs_max_sec", DEFAULT_ABS_MAX_SEC)
+        row["last_heartbeat_ts"] = now_ts
+        row["last_heartbeat_at"] = _now()
+        row["heartbeat_worker"] = wid
+        if total:
+            row["progress_total"] = int(total)
+        if done >= 0:
+            row["progress_done"] = int(done)
+        grace = max(300, int(row.get("idle_grace_sec") or DEFAULT_IDLE_GRACE_SEC))
+        _set_expires(row, now_ts + grace)
+        batches[bid] = row
+        q["batches"] = batches
+        _save_json(_queue_path(), q)
+        return {
+            "ok": True,
+            "batch_id": bid,
+            "lease_mode": row.get("lease_mode"),
+            "expires_at": row.get("expires_at"),
+            "idle_grace_sec": grace,
+            "progress_done": row.get("progress_done"),
+            "progress_total": row.get("progress_total"),
         }
 
 
