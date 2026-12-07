@@ -193,6 +193,7 @@ def status_summary() -> dict[str, Any]:
                     "batch_id": bid,
                     "status": st,
                     "n": int(b.get("n") or 0),
+                    "ttl_sec": int(b.get("ttl_sec") or 0),
                     "claimed_by": b.get("claimed_by") or "",
                     "claimed_at": b.get("claimed_at") or "",
                     "expires_at": b.get("expires_at") or "",
