@@ -1090,6 +1090,16 @@ function api(path, opts = {}) {
   });
 }
 
+function preferAccountEntry() {
+  try {
+    if (/(?:^|[?&])from=(?:hub|channel)(?:&|$)/i.test(location.search || '')) return true;
+    var h = (location.hash || '').replace(/^#/, '').toLowerCase();
+    return h === 'account' || h === 'login';
+  } catch (_) {
+    return false;
+  }
+}
+
 function showAuthView() {
   document.getElementById('dashView').classList.add('hidden');
   document.getElementById('guestShell')?.classList.remove('hidden');
@@ -1101,6 +1111,33 @@ function showAuthView() {
   updatePortalVisibility(null, false);
   if (window.MemberPortalState) MemberPortalState.renderSessionBar(null, false);
   restoreTopNavFromStorage();
+  // Hub / #account 深链：未登录进登录页，禁止改写到免费样例
+  if (preferAccountEntry()) {
+    try { switchPortal('login'); } catch (_) {}
+    var authMsg = document.getElementById('authMsg');
+    if (authMsg) showMsg(authMsg, '请先登录，进入后可查看授权时长并修改密码', 'warn');
+  }
+}
+
+/** Hub 已用 HttpOnly 会话登录时，会员页 localStorage 可能为空 → 用 cookie 刷出可存的 access_token */
+async function bootstrapCookieSession() {
+  if (loadStored(STORAGE.token)) return true;
+  try {
+    const res = await fetch('/api/v1/auth/refresh', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (!data || !data.access_token) return false;
+    const username = (data.membership && data.membership.username) || '';
+    saveSession(data.access_token, data.membership, username);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function switchTopNav(zone) {
@@ -1314,6 +1351,13 @@ function switchPortal(name) {
     document.getElementById('panelReset')?.classList.add('hidden');
   }
   try {
+    // 勿把 Hub「#account」深链冲成 #demo
+    var curHash = (location.hash || '').replace(/^#/, '').toLowerCase();
+    if (preferAccountEntry() && (curHash === 'account' || tab === 'login')) {
+      var keep = tab === 'login' ? '#login' : '#account';
+      if (location.hash !== keep) history.replaceState(null, '', location.pathname + location.search + keep);
+      return;
+    }
     var hash = tab === 'center' ? '#center' : (tab === 'login' ? '#login' : '#demo');
     if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
   } catch (_) {}
@@ -1872,11 +1916,14 @@ function renderProfile(m) {
 
   const daysLeft = (m.days_remaining != null ? m.days_remaining : m.remaining_days);
   const expLabel = esc(String(m.expires_at || '').replace('T', ' ').slice(0, 19) || '—');
+  const emailLabel = esc(m.email || m.bound_email || '未绑定');
+  const statusLabel = m.is_active === false ? '已过期' : (m.is_active === true ? '有效' : '—');
   document.getElementById('profileGrid').innerHTML = `
     <div class="profile-item"><div class="v">${esc(m.username || '—')}</div><div class="l">用户名</div></div>
-    <div class="profile-item"><div class="v">${esc(m.plan_label || m.plan_code || '会员')}</div><div class="l">套餐</div></div>
-    <div class="profile-item"><div class="v" style="font-size:clamp(20px,4.5vw,28px);font-weight:800;color:var(--primary,#14708f)">${daysLeft ?? '—'}</div><div class="l">剩余天数</div></div>
-    <div class="profile-item"><div class="v" style="font-size:15px;font-weight:700">${expLabel}</div><div class="l">到期时间</div></div>
+    <div class="profile-item"><div class="v" style="font-size:14px;font-weight:700">${emailLabel}</div><div class="l">邮箱</div></div>
+    <div class="profile-item"><div class="v">${esc(m.plan_label || m.plan_code || '会员')}</div><div class="l">套餐 · ${statusLabel}</div></div>
+    <div class="profile-item"><div class="v" style="font-size:clamp(22px,5vw,30px);font-weight:800;color:var(--primary,#14708f)">${daysLeft ?? '—'}</div><div class="l">剩余天数</div></div>
+    <div class="profile-item" style="grid-column:1/-1"><div class="v" style="font-size:clamp(16px,3.5vw,20px);font-weight:800">${expLabel}</div><div class="l">授权到期时间（与作战台侧栏一致）</div></div>
   `;
 
   const chip = document.getElementById('welcomeChip');
@@ -2029,6 +2076,9 @@ function showDashboard(cachedProfile) {
 
 async function loadDashboard(useCacheFirst) {
   const cached = loadCachedProfile();
+  if (!loadStored(STORAGE.token)) {
+    await bootstrapCookieSession();
+  }
   if (!loadStored(STORAGE.token)) {
     showAuthView();
     return;
@@ -2476,14 +2526,21 @@ async function loadMemberBroadcast(membership) {
     showMsg(authMsg, '浏览器未允许本站保存登录状态（请关闭无痕模式，或检查隐私/存储权限）', 'warn');
   }
 
-  const token = loadStored(STORAGE.token);
+  let token = loadStored(STORAGE.token);
   const activated = loadStored(STORAGE.activated);
   const cached = loadCachedProfile();
+
+  // 作战台已登录（HttpOnly）时先同步 token，避免掉进免费样例
+  if (!token) {
+    try { await bootstrapCookieSession(); } catch (_) {}
+    token = loadStored(STORAGE.token);
+  }
 
   if (activated && cached && !token) {
     const authMsg = document.getElementById('authMsg');
     showMsg(authMsg, `欢迎回来 ${cached.username || ''}，登录状态已过期。可用密码登录，或直接输入授权码登录`, 'warn');
     switchTab('login');
+    if (preferAccountEntry()) switchPortal('login');
   }
 
   if (cached && token) {
