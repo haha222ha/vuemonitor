@@ -1,7 +1,12 @@
-【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
+【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
 
 强制顺序（跳步否决）：
-1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip 解压到新文件夹，用本 IDE 打开该根目录后从本步重来（或克隆小红书多设备爬虫整仓）。旧包若仍报「缺少 Web Cookie」必须换新全量包。
+0) 【心跳租约硬门】打开 tools/web_bf_claim_worker.py：
+   - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。
+   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=heartbeat1207
+     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件（可整包覆盖 tools/ 与根目录依赖），再继续。
+   - 旧脚本不会心跳；2万批会中途被踢回队 → 禁止用旧脚本 --loop。
+1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。
 2) 有则读 CURSOR_HANDOFF.md。
 3) 跑：python tools/web_bf_worker_bootstrap.py
    - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。
@@ -9,7 +14,12 @@
 4) 用户贴来 Sync-Key 后立刻执行：
    python tools/web_bf_worker_bootstrap.py --set-sync-key "用户的KEY" --install-hang --once
    （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Win计划任务/Mac LaunchAgent；试领一批。）
-5) 若 local_sync.env 已有 Sync-Key：python tools/web_bf_worker_bootstrap.py --install-hang --once
-6) 验收：claimed=1 上传ok，或 empty/队列空也算通。回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。
+5) 若 local_sync.env 已有 Sync-Key：先停旧挂机，再
+   python tools/web_bf_worker_bootstrap.py --install-hang --once
+   然后确保 --loop / LaunchAgent / 计划任务跑的是新 claim_worker。
+6) 验收：
+   - claimed=1 且 upload ok，或 empty/队列空也算通；
+   - 有货时输出里应出现 lease_mode=heartbeat（或 heartbeat 字段）；大批次不得再只靠 2h 墙钟租约。
+   回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。
 
-禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链。
+禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat 的旧 claim_worker 挂 2万批。

@@ -28,16 +28,16 @@ pre.box { margin:10px 0 0; padding:14px 16px; background:#0d1420; border:1px sol
 </head>
 <body>
 <main>
-  <div class="tag">本页配齐 · 不跳转 Cursor · 不要 Cookie</div>
+  <div class="tag">本页配齐 · 心跳续租 · 不跳转 Cursor · 不要 Cookie</div>
   <h1>Web 回填从机挂机配置</h1>
-  <p class="sub">本页已放齐：全量包、env 模板、完整提示词、验收命令。流程：下包 → 任意 AI/Cursor 打开解压目录 → <strong>从本页复制提示词</strong>粘贴进对话 → 只贴一次 Sync-Key。生产 api×1×3，<strong>不要 Cookie、不要点 Cursor 外链</strong>。</p>
+  <p class="sub">本页已放齐：全量包、env 模板、完整提示词、验收命令。流程：下包 → Cursor 打开解压目录 → <strong>从本页复制提示词</strong>粘贴进对话 → 只贴一次 Sync-Key。生产 api×1×3；大批次<strong>采完上传才结束租约</strong>（heartbeat），<strong>不要 Cookie、不要点 Cursor 外链</strong>。</p>
 
   <section class="card">
     <h2>① 下载（文件都在包里）</h2>
-    <p>全量包含 claim、api 采集、bootstrap、Win/Mac 挂机、PROMPT、env。新包根目录有 <code>PACK_VERSION.txt</code>（须含 <code>no_cookie,bootstrap</code>）；没有就重下，别用浏览器缓存旧 zip。</p>
+    <p>全量包含带 <code>heartbeat</code> 的 claim、api 采集、bootstrap、Win/Mac 挂机、PROMPT、env。新包根目录有 <code>PACK_VERSION.txt</code>（须含 <code>heartbeat,no_cookie,bootstrap</code>）；没有就重下，别用浏览器缓存旧 zip。</p>
     <div class="row">
-      <a class="btn primary" href="/web-bf/worker-pack-full.zip?v=nocookie">下载全量包</a>
-      <a class="btn ghost" href="/assets/web_bf_worker/pack_full.zip?v=nocookie">备用直链</a>
+      <a class="btn primary" href="/web-bf/worker-pack-full.zip?v=heartbeat1207">下载全量包（含心跳续租）</a>
+      <a class="btn ghost" href="/assets/web_bf_worker/pack_full.zip?v=heartbeat1207">备用直链</a>
       <a class="btn ghost" href="/assets/web_bf_worker/PACK_VERSION.txt">看包版本</a>
       <a class="btn ghost" href="/assets/web_bf_worker/PROMPT.txt">单独下 PROMPT.txt</a>
     </div>
@@ -61,10 +61,15 @@ XHS_WEB_STORE_BF_WORKERS=3
   <section class="card">
     <h2>③ 完整提示词（复制到 AI 对话，勿外跳）</h2>
     <p>下面即包内 <code>PROMPT.txt</code> 全文。打开 Cursor/其它 AI 后粘贴即可；本站<strong>不</strong>跳转 cursor.com。</p>
-    <pre class="box" id="promptBox">【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。禁止连热库、禁止 workers&gt;3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
+    <pre class="box" id="promptBox">【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库、禁止 workers&gt;3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
 
 强制顺序（跳步否决）：
-1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip 解压到新文件夹，用本 IDE 打开该根目录后从本步重来（或克隆小红书多设备爬虫整仓）。旧包若仍报「缺少 Web Cookie」必须换新全量包。
+0) 【心跳租约硬门】打开 tools/web_bf_claim_worker.py：
+   - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。
+   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=heartbeat1207
+     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件（可整包覆盖 tools/ 与根目录依赖），再继续。
+   - 旧脚本不会心跳；2万批会中途被踢回队 → 禁止用旧脚本 --loop。
+1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。
 2) 有则读 CURSOR_HANDOFF.md。
 3) 跑：python tools/web_bf_worker_bootstrap.py
    - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。
@@ -72,10 +77,15 @@ XHS_WEB_STORE_BF_WORKERS=3
 4) 用户贴来 Sync-Key 后立刻执行：
    python tools/web_bf_worker_bootstrap.py --set-sync-key "用户的KEY" --install-hang --once
    （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-&lt;主机名&gt;；装 Win计划任务/Mac LaunchAgent；试领一批。）
-5) 若 local_sync.env 已有 Sync-Key：python tools/web_bf_worker_bootstrap.py --install-hang --once
-6) 验收：claimed=1 上传ok，或 empty/队列空也算通。回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。
+5) 若 local_sync.env 已有 Sync-Key：先停旧挂机，再
+   python tools/web_bf_worker_bootstrap.py --install-hang --once
+   然后确保 --loop / LaunchAgent / 计划任务跑的是新 claim_worker。
+6) 验收：
+   - claimed=1 且 upload ok，或 empty/队列空也算通；
+   - 有货时输出里应出现 lease_mode=heartbeat（或 heartbeat 字段）；大批次不得再只靠 2h 墙钟租约。
+   回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。
 
-禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链。
+禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat 的旧 claim_worker 挂 2万批。
 </pre>
     <div class="row">
       <button type="button" class="btn primary" id="copyPrompt">复制完整提示词</button>
@@ -95,11 +105,16 @@ XHS_WEB_STORE_BF_WORKERS=3
 
   <section class="card">
     <h2>⑤ 验收</h2>
-    <p><code>--once</code> 出现 <code>claimed: 1</code>（有货）或队列空 <code>empty</code> 即通。API：<code>https://channel.xhs365.cn</code></p>
+    <p><code>--once</code> 出现 <code>claimed: 1</code>（有货）或队列空 <code>empty</code> 即通。有货时应见 <code>lease_mode=heartbeat</code> / <code>heartbeat</code> 字段。API：<code>https://channel.xhs365.cn</code></p>
+  </section>
+
+  <section class="card">
+    <h2>⑥ 已挂机 Mac 升级（复制同一提示词即可）</h2>
+    <p>Cursor 打开从机仓后，粘贴上方提示词；Agent 会自检 <code>web-bf-heartbeat</code>，缺则下全量包覆盖 <code>claim_worker</code> 并重装挂机。无需你手改租约时间。</p>
   </section>
 </main>
 <script>
-const PROMPT = "【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。\n\n强制顺序（跳步否决）：\n1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip 解压到新文件夹，用本 IDE 打开该根目录后从本步重来（或克隆小红书多设备爬虫整仓）。旧包若仍报「缺少 Web Cookie」必须换新全量包。\n2) 有则读 CURSOR_HANDOFF.md。\n3) 跑：python tools/web_bf_worker_bootstrap.py\n   - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。\n   - env_ready=false → 白话只问一次：请粘贴云端 Sync-Key（不是小红书 Cookie；主电脑/运维给）。\n4) 用户贴来 Sync-Key 后立刻执行：\n   python tools/web_bf_worker_bootstrap.py --set-sync-key \"用户的KEY\" --install-hang --once\n   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Win计划任务/Mac LaunchAgent；试领一批。）\n5) 若 local_sync.env 已有 Sync-Key：python tools/web_bf_worker_bootstrap.py --install-hang --once\n6) 验收：claimed=1 上传ok，或 empty/队列空也算通。回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。\n\n禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链。\n";
+const PROMPT = "【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。\n\n强制顺序（跳步否决）：\n0) 【心跳租约硬门】打开 tools/web_bf_claim_worker.py：\n   - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。\n   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=heartbeat1207\n     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件（可整包覆盖 tools/ 与根目录依赖），再继续。\n   - 旧脚本不会心跳；2万批会中途被踢回队 → 禁止用旧脚本 --loop。\n1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。\n2) 有则读 CURSOR_HANDOFF.md。\n3) 跑：python tools/web_bf_worker_bootstrap.py\n   - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。\n   - env_ready=false → 白话只问一次：请粘贴云端 Sync-Key（不是小红书 Cookie；主电脑/运维给）。\n4) 用户贴来 Sync-Key 后立刻执行：\n   python tools/web_bf_worker_bootstrap.py --set-sync-key \"用户的KEY\" --install-hang --once\n   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Win计划任务/Mac LaunchAgent；试领一批。）\n5) 若 local_sync.env 已有 Sync-Key：先停旧挂机，再\n   python tools/web_bf_worker_bootstrap.py --install-hang --once\n   然后确保 --loop / LaunchAgent / 计划任务跑的是新 claim_worker。\n6) 验收：\n   - claimed=1 且 upload ok，或 empty/队列空也算通；\n   - 有货时输出里应出现 lease_mode=heartbeat（或 heartbeat 字段）；大批次不得再只靠 2h 墙钟租约。\n   回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。\n\n禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat 的旧 claim_worker 挂 2万批。\n";
 const ENV = "XHS_CLOUD_API_URL=https://channel.xhs365.cn\nXHS_CLOUD_SYNC_KEY=\nXHS_WEB_BF_WORKER_ID=web-bf-<主机名>\nXHS_PROXY_MODE=leaf\nXHS_LEAF_POOL_SIZE=1\nXHS_WEB_STORE_BF_WORKERS=3\n";
 async function copyText(text, okMsg) {
   const msg = document.getElementById('copyMsg');
