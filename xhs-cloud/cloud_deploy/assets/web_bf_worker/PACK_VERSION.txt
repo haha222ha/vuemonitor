@@ -1,4 +1,4 @@
 pack=web_bf_worker_full
-built_at=20261207_1032
+built_at=20261207_1057
 features=heartbeat,no_cookie,bootstrap,api_1x3,sync_key_only
 land=https://channel.xhs365.cn/web-bf/worker

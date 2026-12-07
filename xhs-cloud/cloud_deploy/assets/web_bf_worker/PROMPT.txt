@@ -1,11 +1,12 @@
 【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
 
 强制顺序（跳步否决）：
-0) 【心跳租约硬门】打开 tools/web_bf_claim_worker.py：
+0) 【心跳租约 + 断点硬门】打开 tools/web_bf_claim_worker.py：
    - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。
-   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=heartbeat1207
+   - 必须能搜到 web_bf_worker_ckpt 与 web-bf-resume（杀进程后续采，禁止只靠内存里的 goods_ids）。
+   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=ckpt1207
      解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件（可整包覆盖 tools/ 与根目录依赖），再继续。
-   - 旧脚本不会心跳；2万批会中途被踢回队 → 禁止用旧脚本 --loop。
+   - 旧脚本不会心跳/不断点；2万批杀进程会丢 ID → 禁止用旧脚本 --loop。
 1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。
 2) 有则读 CURSOR_HANDOFF.md。
 3) 跑：python tools/web_bf_worker_bootstrap.py
