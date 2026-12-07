@@ -29,7 +29,54 @@ router = APIRouter(tags=["channel-board"])
 
 _NO_STORE = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
 # data.js 动辄上百 MB；禁止再对静态资源套 no-store，否则每次点开都整包重下
+# 用 private：同浏览器可复用；不让共享 CDN 把会员底账缓存给未登录访客
 _STATIC_CACHE = {"Cache-Control": "private, max-age=86400"}
+_STATIC_CACHE_LONG = {"Cache-Control": "private, max-age=604800, immutable"}
+_STATIC_CACHE_SHORT = {"Cache-Control": "private, max-age=120, must-revalidate"}
+
+
+def _board_file_cache_headers(rel: str) -> dict[str, str]:
+    """看板静态缓存：HTML 不缓存；分片/JS 可浏览器缓存（跨境弱网第二次打开才不至于整包重下）。"""
+    low = (rel or "").replace("\\", "/").lower().lstrip("/")
+    base = os.path.basename(low)
+    if low.endswith(".html") or base in ("", "index.html", "hub.html"):
+        return {**_NO_STORE, "X-Channel-Board": "1"}
+    # 读壳/索引会随发版变，短缓存
+    if base in (
+        "manifest.json",
+        "boot_shell.json",
+        "boot.json",
+        "channel_board_data.json",
+        "channel_board_data.js",
+    ) or low.endswith("/manifest.json") or "/home_snap/" in low:
+        return {**_STATIC_CACHE_SHORT, "X-Channel-Board": "1"}
+    # 内容分片与版本戳脚本：同机复访可直接吃磁盘缓存
+    if (
+        "/shards/" in f"/{low}"
+        or low.startswith("shards/")
+        or low.endswith(".js")
+        or low.endswith(".css")
+        or low.endswith(".woff2")
+        or low.endswith(".png")
+        or low.endswith(".webp")
+        or low.endswith(".jpg")
+        or low.endswith(".jpeg")
+        or low.endswith(".svg")
+        or low.endswith(".map")
+    ):
+        # items_/lean_/spark_ 文件名随代际变，可长缓存
+        if (
+            base.startswith("items_")
+            or base.startswith("lean_")
+            or base.startswith("spark_")
+            or ".min." in base
+            or "channel_board_app.js" in base
+            or "report_growth_ui.js" in base
+            or "report_filter_engine.js" in base
+        ):
+            return {**_STATIC_CACHE_LONG, "X-Channel-Board": "1"}
+        return {**_STATIC_CACHE, "X-Channel-Board": "1"}
+    return {**_STATIC_CACHE, "X-Channel-Board": "1"}
 
 # Cloudflare Free/Pro 单请求约 100MB；分片默认 16MB，留足余量
 _DEFAULT_CHUNK_SIZE = 16 * 1024 * 1024
@@ -1459,7 +1506,7 @@ def channel_board_files(request: Request, path: str = ""):
     return FileResponse(
         target,
         media_type=_media_type(rel),
-        headers={**_NO_STORE, "X-Channel-Board": "1"},
+        headers=_board_file_cache_headers(rel),
     )
 
 
@@ -1554,7 +1601,7 @@ def channel_workbench_files(request: Request, path: str = ""):
     return FileResponse(
         target,
         media_type=_media_type(rel),
-        headers={**_NO_STORE, "X-Channel-Board": "1"},
+        headers=_board_file_cache_headers(rel),
     )
 
 
