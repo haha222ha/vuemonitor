@@ -627,9 +627,15 @@ th.check-col,td.check-col{width:42px;text-align:center;padding-left:8px;padding-
     <div class="app-panel" id="panelAccount">
     <div id="dashAccount">
     <div class="card account-card">
-      <div class="section-title">会员信息</div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px">
+        <div class="section-title" style="margin:0">我的账号</div>
+        <a class="btn btn-ghost btn-sm" href="/hub/?view=ops" rel="noopener" style="text-decoration:none">← 返回选品作战台</a>
+      </div>
+      <p style="font-size:13px;color:var(--text2);margin:0 0 12px;line-height:1.5">查看授权时长、续费，以及修改登录密码。改用户名功能将在下一期开放。</p>
+      <div class="section-title" style="font-size:14px;margin:0 0 6px">身份 · 订阅</div>
       <div class="profile-grid" id="profileGrid"></div>
       <div class="renew-box">
+        <div class="section-title" style="margin-bottom:10px">续费</div>
         <p style="font-size:13px;color:var(--text2);margin:0 0 12px">续费请使用微信或支付宝扫码，支付成功后会员天数自动叠加。</p>
         <button class="btn btn-primary btn-block" onclick="openBuyFromDash()">扫码续费（微信/支付宝）</button>
         <details style="margin-top:12px;font-size:13px;color:var(--text2)">
@@ -641,8 +647,8 @@ th.check-col,td.check-col{width:42px;text-align:center;padding-left:8px;padding-
         </details>
       </div>
       <div class="renew-box">
-        <div class="section-title" style="margin-bottom:10px">修改密码</div>
-        <p style="font-size:13px;color:var(--text2);margin-bottom:12px">设置或修改登录密码后，下次可用「账号密码」登录。</p>
+        <div class="section-title" style="margin-bottom:10px">安全 · 修改密码</div>
+        <p style="font-size:13px;color:var(--text2);margin-bottom:12px">设置或修改登录密码后，下次可用「账号密码」登录作战台与会员中心。</p>
         <div class="field"><label>当前密码（可选）</label><input id="pwdCurrent" type="password" autocomplete="current-password" placeholder="记得旧密码时填写，忘记可留空"></div>
         <div class="field"><label>新密码（至少 6 位）</label><input id="pwdNew" type="password" autocomplete="new-password" enterkeyhint="go" onkeydown="if(event.key==='Enter')doChangePassword()"></div>
         <button class="btn btn-primary btn-block" onclick="doChangePassword()">保存新密码</button>
@@ -1864,11 +1870,13 @@ function renderProfile(m) {
   saveStored(STORAGE.profile, JSON.stringify(m));
   if (m.username) saveStored(STORAGE.username, m.username);
 
+  const daysLeft = (m.days_remaining != null ? m.days_remaining : m.remaining_days);
+  const expLabel = esc(String(m.expires_at || '').replace('T', ' ').slice(0, 19) || '—');
   document.getElementById('profileGrid').innerHTML = `
-    <div class="profile-item"><div class="v">${esc(m.username)}</div><div class="l">用户名</div></div>
-    <div class="profile-item"><div class="v">${esc(m.plan_label || m.plan_code)}</div><div class="l">套餐</div></div>
-    <div class="profile-item"><div class="v">${m.days_remaining ?? '-'}</div><div class="l">剩余天数</div></div>
-    <div class="profile-item"><div class="v" style="font-size:14px">${esc(m.expires_at)}</div><div class="l">到期时间</div></div>
+    <div class="profile-item"><div class="v">${esc(m.username || '—')}</div><div class="l">用户名</div></div>
+    <div class="profile-item"><div class="v">${esc(m.plan_label || m.plan_code || '会员')}</div><div class="l">套餐</div></div>
+    <div class="profile-item"><div class="v" style="font-size:clamp(20px,4.5vw,28px);font-weight:800;color:var(--primary,#14708f)">${daysLeft ?? '—'}</div><div class="l">剩余天数</div></div>
+    <div class="profile-item"><div class="v" style="font-size:15px;font-weight:700">${expLabel}</div><div class="l">到期时间</div></div>
   `;
 
   const chip = document.getElementById('welcomeChip');
@@ -2055,7 +2063,12 @@ async function loadDashboard(useCacheFirst) {
   await loadMemberBroadcast(membership);
   showDashboard(membership);
   if (window.MemberRouter) {
-    if (membership.is_active === false) {
+    var preferAccount = false;
+    try {
+      preferAccount = /(?:^|[?&])from=(?:hub|channel)(?:&|$)/i.test(location.search || '')
+        || ((location.hash || '').replace(/^#/, '').toLowerCase() === 'account');
+    } catch (_) {}
+    if (membership.is_active === false || preferAccount) {
       MemberRouter.go('account', true);
     } else {
       try { localStorage.removeItem('xhs_member_expired_hint'); } catch (_) {}

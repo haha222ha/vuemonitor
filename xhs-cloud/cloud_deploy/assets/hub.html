@@ -10,6 +10,38 @@
   -->
   <link rel="stylesheet" href="/tokens.css" />
   <style>
+    /*
+      Hub 左侧导航字阶（调研后写死 · 2026-12）
+      - Linear 侧栏 13px：拉丁高密度工具，不适合中文老板扫屏
+      - Ant Design / Element Plus 中后台基线 14px；中文可读菜单常抬到 16px，行高 48–56
+      - 本仓目标分辨率：1080p～2K（飞书 L/XL：1440～1920+）；侧栏约占宽 13～15%
+      - 结论：导航主字 17→18（宽屏），纯白加粗；行高≥48；栏宽 268→288
+    */
+    :root{
+      --hub-side-w:268px;
+      --hub-nav-fs:17px;
+      --hub-nav-row:48px;
+      --hub-brand-fs:18px;
+      --hub-group-fs:12px;
+      --hub-ico:18px;
+    }
+    @media (min-width:1600px){
+      :root{
+        --hub-side-w:288px;
+        --hub-nav-fs:18px;
+        --hub-nav-row:52px;
+        --hub-brand-fs:19px;
+        --hub-ico:19px;
+      }
+    }
+    @media (max-width:1360px){
+      :root{
+        --hub-side-w:252px;
+        --hub-nav-fs:16px;
+        --hub-nav-row:46px;
+        --hub-brand-fs:17px;
+      }
+    }
     *{box-sizing:border-box}
     html,body{height:100%;margin:0;overflow:hidden}
     body{
@@ -17,50 +49,57 @@
       color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased;
     }
     #app{display:flex;height:100%;min-width:0}
-    /* —— 左侧导航（野马式） —— */
+    /* —— 左侧导航（野马式 · 中文可读优先） —— */
     .side{
-      flex:0 0 220px;width:220px;background:#1a2332;color:#c5d0dc;
+      flex:0 0 var(--hub-side-w);width:var(--hub-side-w);background:#1a2332;color:#fff;
       display:flex;flex-direction:column;z-index:20;
       border-right:1px solid rgba(255,255,255,.06);
     }
     .side.collapsed{flex-basis:64px;width:64px}
     .side-brand{
-      display:flex;align-items:center;gap:10px;padding:16px 16px 14px;
+      display:flex;align-items:center;gap:10px;padding:18px 16px 16px;
       border-bottom:1px solid rgba(255,255,255,.08);
     }
     .side-brand .mark{
-      width:28px;height:28px;border-radius:8px;flex-shrink:0;
+      width:32px;height:32px;border-radius:9px;flex-shrink:0;
       background:linear-gradient(145deg,#14708f,#0a4f66);
-      display:grid;place-items:center;color:#fff;font-weight:800;font-size:12px;
+      display:grid;place-items:center;color:#fff;font-weight:800;font-size:13px;
     }
-    .side-brand .lab{font-size:14px;font-weight:750;color:#fff;letter-spacing:.02em;white-space:nowrap}
+    .side-brand .lab{
+      font-size:var(--hub-brand-fs);font-weight:800;color:#fff;
+      letter-spacing:.02em;white-space:nowrap;line-height:1.2;
+    }
     .side.collapsed .side-brand .lab,.side.collapsed .nav-group-hd span,
     .side.collapsed .nav-item .txt,.side.collapsed .side-foot{display:none}
-    .side-nav{flex:1;overflow:auto;padding:10px 8px 16px}
-    .nav-group{margin:0 0 8px}
+    .side-nav{flex:1;overflow:auto;padding:12px 10px 16px}
+    .nav-group{margin:0 0 10px}
     .nav-group-hd{
       display:flex;align-items:center;justify-content:space-between;gap:6px;
-      width:100%;border:0;background:transparent;color:#8b9aab;
-      padding:8px 10px;font:650 11px/1.2 inherit;letter-spacing:.06em;
-      text-transform:uppercase;cursor:pointer;border-radius:8px;
+      width:100%;border:0;background:transparent;color:#a8b6c6;
+      padding:10px 12px;font:700 var(--hub-group-fs)/1.2 inherit;letter-spacing:.06em;
+      text-transform:uppercase;cursor:pointer;border-radius:10px;
     }
-    .nav-group-hd:hover{color:#e8eef4;background:rgba(255,255,255,.04)}
-    .nav-group-hd .caret{font-size:10px;opacity:.7;transition:transform .15s ease}
+    .nav-group-hd:hover{color:#fff;background:rgba(255,255,255,.04)}
+    .nav-group-hd .caret{font-size:11px;opacity:.75;transition:transform .15s ease}
     .nav-group.closed .caret{transform:rotate(-90deg)}
     .nav-group.closed .nav-sub{display:none}
-    .nav-sub{display:flex;flex-direction:column;gap:2px;padding:2px 0 4px}
+    .nav-sub{display:flex;flex-direction:column;gap:4px;padding:2px 0 6px}
     .nav-item{
-      display:flex;align-items:center;gap:10px;width:100%;text-align:left;
-      border:0;background:transparent;color:#c5d0dc;padding:9px 12px;
-      border-radius:8px;font:650 13px/1.25 inherit;cursor:pointer;
+      display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+      border:0;background:transparent;color:#fff;
+      min-height:var(--hub-nav-row);padding:0 14px;
+      border-radius:10px;font:800 var(--hub-nav-fs)/1.25 inherit;cursor:pointer;
+      letter-spacing:.02em;
     }
-    .nav-item:hover{background:rgba(255,255,255,.06);color:#fff}
+    .nav-item .txt{font-weight:800;font-size:inherit;color:#fff}
+    .nav-item:hover{background:rgba(255,255,255,.1);color:#fff}
     .nav-item.active{
-      background:rgba(20,112,143,.35);color:#fff;
-      box-shadow:inset 3px 0 0 #3db8e0;
+      background:rgba(20,112,143,.48);color:#fff;
+      box-shadow:inset 3px 0 0 #5ecfff;
     }
     .nav-item .ico{
-      width:18px;text-align:center;flex-shrink:0;opacity:.9;font-size:14px;
+      width:22px;text-align:center;flex-shrink:0;opacity:1;
+      font-size:var(--hub-ico);color:#fff;line-height:1;
     }
     .side-foot{
       padding:10px 14px 14px;border-top:1px solid rgba(255,255,255,.08);
@@ -92,9 +131,9 @@
     .side.collapsed .side-member .sm-link{display:none}
     .side.collapsed .side-member .sm-main{font-size:11px;margin:0}
     .side-toggle{
-      position:absolute;left:208px;top:14px;z-index:25;
-      width:22px;height:22px;border-radius:999px;border:1px solid var(--line);
-      background:var(--elev);color:var(--muted);cursor:pointer;font-size:11px;
+      position:absolute;left:calc(var(--hub-side-w) - 12px);top:16px;z-index:25;
+      width:24px;height:24px;border-radius:999px;border:1px solid var(--line);
+      background:var(--elev);color:var(--muted);cursor:pointer;font-size:12px;
       display:grid;place-items:center;box-shadow:0 1px 3px rgba(16,24,40,.08);
     }
     .side.collapsed + .main .side-toggle{left:52px}
@@ -201,7 +240,7 @@
       <div class="sm-kicker">授权有效期</div>
       <div class="sm-main" id="sideMemberMain">—</div>
       <p class="sm-sub" id="sideMemberSub"></p>
-      <a class="sm-link" id="sideMemberLink" href="/member" target="_blank" rel="noopener">会员中心续费</a>
+      <a class="sm-link" id="sideMemberLink" href="/member?from=hub#account" target="_blank" rel="noopener">我的账号</a>
     </div>
     <div class="side-foot">比货共用底账 · 任务台只看关心货<br/>快捷 1–3 · Ctrl+K</div>
   </aside>
@@ -751,8 +790,8 @@
       }
     }
     if (link) {
-      link.href = "/member";
-      link.textContent = days <= 14 ? "去续费" : "会员中心";
+      link.href = "/member?from=hub#account";
+      link.textContent = days <= 14 ? "去续费" : "我的账号";
     }
   }
   function loadSideMember() {

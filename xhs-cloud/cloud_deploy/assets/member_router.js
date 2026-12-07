@@ -34,9 +34,21 @@ var MemberRouter = (function () {
     }
   }
 
+  function fromHub() {
+    try {
+      return /(?:^|[?&])from=(?:hub|channel)(?:&|$)/i.test(location.search || '');
+    } catch (e) {
+      return false;
+    }
+  }
+
   function normalizeHash() {
     var raw = (location.hash || '').replace(/^#/, '').trim().toLowerCase();
-    if (!raw) return membershipExpired() ? 'account' : 'archive';
+    // 比货 Hub「我的账号」深链：未带 hash 时默认进账户，而不是 AI 样例/报告中心
+    if (!raw) {
+      if (membershipExpired() || fromHub()) return 'account';
+      return 'archive';
+    }
     // 旧 hash #today / #insight / #reports → 报告中心
     return ROUTES[raw] || raw;
   }
@@ -160,11 +172,11 @@ var MemberRouter = (function () {
   function init() {
     var route = normalizeHash();
 
-    // 已登录用户如果 URL hash 是 guest portal tab（login/demo/center），强制跳到报告中心
+    // 已登录用户如果 URL hash 是 guest portal tab（login/demo/center），离开营销页
     var dashView = document.getElementById('dashView');
     var isLoggedIn = dashView && !dashView.classList.contains('hidden');
     if (isLoggedIn && (route === 'login' || route === 'demo' || route === 'center')) {
-      route = membershipExpired() ? 'account' : 'archive';
+      route = (membershipExpired() || fromHub()) ? 'account' : 'archive';
       history.replaceState(null, '', location.pathname + location.search + '#' + route);
     }
 
