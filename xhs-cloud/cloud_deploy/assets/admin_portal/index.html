@@ -89,6 +89,7 @@
       <button type="button" data-panel="ops">自用运营栈</button>
       <button type="button" class="on" data-panel="codes">授权码</button>
       <button type="button" data-panel="dist">心理分销</button>
+      <button type="button" data-panel="keywords">搜词申请 <span id="kwPendingBadge" class="tag pending hidden" style="margin-left:4px">0</span></button>
       <button type="button" data-panel="feedback">用户反馈</button>
       <button type="button" data-panel="contact">客服微信</button>
       <button type="button" data-panel="status">系统状态</button>
@@ -201,24 +202,37 @@
       </div>
     </div>
 
-    <!-- 用户反馈（MemberFeedbackView） -->
+    <!-- 搜词申请：仅本后台管理员可见；会员侧只看本人排队 -->
+    <div id="panel-keywords" class="panel">
+      <div class="card">
+        <h2>会员提交搜词</h2>
+        <p class="sub">来自作战台「提交搜词」。仅维护员在此看全量；普通会员只能看自己的排队。纳入后本机再控量 pin。</p>
+        <div class="row">
+          <select id="kwStatus" style="width:140px">
+            <option value="pending">排队中</option>
+            <option value="">全部</option>
+            <option value="merged">已纳入</option>
+            <option value="rejected">已拒绝</option>
+          </select>
+          <button class="ghost" id="refreshKw">刷新</button>
+          <span class="sub" id="kwSummary" style="margin:0">—</span>
+        </div>
+        <div style="overflow:auto">
+          <table>
+            <thead><tr><th>ID</th><th>时间</th><th>会员</th><th>关键词</th><th>说明</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody id="kwRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- 用户反馈 -->
     <div id="panel-feedback" class="panel">
       <div class="card">
-        <div class="tabs" id="fbTabs">
-          <button type="button" class="tab on" data-fb="feedback">功能建议</button>
-          <button type="button" class="tab" data-fb="keywords">关键词申请</button>
-        </div>
-        <div id="fb-feedback">
-          <div class="row"><select id="fbStatus" style="width:140px"><option value="">全部</option><option value="new">新提交</option><option value="read">已读</option><option value="done">已处理</option><option value="ignored">已忽略</option></select>
-            <button class="ghost" id="refreshFb">刷新</button></div>
-          <div style="overflow:auto"><table><thead><tr><th>ID</th><th>时间</th><th>会员</th><th>类型</th><th>内容</th><th>状态</th><th></th></tr></thead><tbody id="fbRows"></tbody></table></div>
-        </div>
-        <div id="fb-keywords" class="hidden">
-          <p class="sub">会员提交的关键词进入排队；定向定制请引导至付费服务。</p>
-          <div class="row"><select id="kwStatus" style="width:140px"><option value="">全部</option><option value="pending">排队</option><option value="merged">已纳入</option><option value="rejected">已拒绝</option></select>
-            <button class="ghost" id="refreshKw">刷新</button></div>
-          <div style="overflow:auto"><table><thead><tr><th>ID</th><th>时间</th><th>会员</th><th>关键词</th><th>说明</th><th>状态</th><th></th></tr></thead><tbody id="kwRows"></tbody></table></div>
-        </div>
+        <h2>功能建议</h2>
+        <div class="row"><select id="fbStatus" style="width:140px"><option value="">全部</option><option value="new">新提交</option><option value="read">已读</option><option value="done">已处理</option><option value="ignored">已忽略</option></select>
+          <button class="ghost" id="refreshFb">刷新</button></div>
+        <div style="overflow:auto"><table><thead><tr><th>ID</th><th>时间</th><th>会员</th><th>类型</th><th>内容</th><th>状态</th><th></th></tr></thead><tbody id="fbRows"></tbody></table></div>
       </div>
     </div>
 
@@ -329,6 +343,7 @@
       document.querySelectorAll("#mainNav button").forEach((b) => b.classList.remove("on"));
       $("panel-" + name).classList.add("on");
       document.querySelector(`#mainNav button[data-panel="${name}"]`)?.classList.add("on");
+      if (name === "keywords") loadKeywords();
       if (name === "feedback") loadFeedback();
       if (name === "contact") loadContact();
       if (name === "status") loadStatus();
@@ -511,17 +526,47 @@
       showMsg($("topMsg"), "反馈已更新", "ok"); loadFeedback();
     }
 
+    function setKwPendingBadge(n) {
+      const badge = $("kwPendingBadge");
+      if (!badge) return;
+      const num = Number(n) || 0;
+      badge.textContent = String(num);
+      badge.classList.toggle("hidden", num <= 0);
+    }
+
     async function loadKeywords() {
       const st = $("kwStatus").value;
-      const q = new URLSearchParams({ limit: "100" }); if (st) q.set("status", st);
+      const q = new URLSearchParams({ limit: "200" }); if (st) q.set("status", st);
       const data = await api("/member-keyword-requests?" + q);
-      $("kwRows").innerHTML = (data.items || []).map((r) => `<tr>
+      const items = data.items || [];
+      if (data.pending_n != null) setKwPendingBadge(data.pending_n);
+      if ($("kwSummary")) {
+        $("kwSummary").textContent = `本页 ${items.length} 条` + (data.pending_n != null ? ` · 排队 ${data.pending_n}` : "");
+      }
+      $("kwRows").innerHTML = items.map((r) => `<tr>
         <td>${r.id}</td><td>${fmtTime(r.created_at)}</td><td>${r.username || "—"}</td>
-        <td>${(r.keywords || "").slice(0, 80)}</td><td>${(r.note || "").slice(0, 60)}</td>
+        <td style="max-width:220px;word-break:break-all">${(r.keywords || "").slice(0, 120)}</td>
+        <td style="max-width:160px">${(r.note || "").slice(0, 80) || "—"}</td>
         <td><span class="tag ${r.status}">${r.status}</span></td>
-        <td><button class="ghost mini" data-kw-id="${r.id}" data-kw-st="${r.status}">更新</button></td>
-      </tr>`).join("") || `<tr><td colspan="7">暂无</td></tr>`;
-      $("kwRows").querySelectorAll("[data-kw-id]").forEach((b) => b.onclick = () => patchKeyword(+b.dataset.kwId, b.dataset.kwSt));
+        <td style="white-space:nowrap">
+          <button class="ghost mini" data-kw-id="${r.id}" data-kw-st="merged">纳入</button>
+          <button class="ghost mini" data-kw-id="${r.id}" data-kw-st="rejected">拒绝</button>
+          <button class="ghost mini" data-kw-id="${r.id}" data-kw-st="${r.status}" data-kw-edit="1">备注</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="7">暂无搜词申请</td></tr>`;
+      $("kwRows").querySelectorAll("[data-kw-id]").forEach((b) => {
+        b.onclick = () => {
+          if (b.dataset.kwEdit) patchKeyword(+b.dataset.kwId, b.dataset.kwSt);
+          else quickPatchKeyword(+b.dataset.kwId, b.dataset.kwSt);
+        };
+      });
+    }
+
+    async function quickPatchKeyword(id, status) {
+      if (!confirm(`将 #${id} 标为 ${status}？`)) return;
+      await api("/member-keyword-requests/" + id, { method: "PATCH", body: JSON.stringify({ status, admin_note: "" }) });
+      showMsg($("topMsg"), "搜词申请已更新", "ok");
+      loadKeywords();
     }
 
     async function patchKeyword(id, cur) {
@@ -529,19 +574,9 @@
       if (!status) return;
       const admin_note = prompt("管理员备注（可空）", "") || "";
       await api("/member-keyword-requests/" + id, { method: "PATCH", body: JSON.stringify({ status, admin_note }) });
-      showMsg($("topMsg"), "关键词申请已更新", "ok"); loadKeywords();
+      showMsg($("topMsg"), "搜词申请已更新", "ok");
+      loadKeywords();
     }
-
-    document.querySelectorAll("#fbTabs .tab").forEach((t) => {
-      t.onclick = () => {
-        document.querySelectorAll("#fbTabs .tab").forEach((x) => x.classList.remove("on"));
-        t.classList.add("on");
-        const k = t.dataset.fb;
-        $("fb-feedback").classList.toggle("hidden", k !== "feedback");
-        $("fb-keywords").classList.toggle("hidden", k !== "keywords");
-        if (k === "feedback") loadFeedback(); else loadKeywords();
-      };
-    });
 
     async function loadContact() {
       try {
@@ -651,9 +686,10 @@
       await soft(loadStatus, "状态");
       await soft(loadProducts, "产品");
       await soft(loadCodes, "授权码");
+      await soft(loadKeywords, "搜词申请");
     }
 
-    $("gotoOpsBtn").onclick = () => showPanel("ops");
+    $("gotoOpsBtn").onclick = () => switchPanel("ops");
 
     $("loginBtn").onclick = async () => {
       showMsg($("loginMsg"), "");

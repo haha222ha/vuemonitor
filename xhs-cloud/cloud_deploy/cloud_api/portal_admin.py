@@ -426,9 +426,12 @@ def portal_member_feedback(
     limit: int = Query(default=100, ge=1, le=500),
     status: str | None = None,
 ):
-    # 表未就绪时返回空列表，避免运营台整页不可用
-    _ = admin, limit, status
-    return {"items": [], "total": 0}
+    _ = admin
+    try:
+        items = db.list_member_feedback(limit=limit, status=status)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"读取反馈失败: {e}") from e
+    return {"items": items, "total": len(items)}
 
 
 @router.patch("/member-feedback/{item_id}")
@@ -437,8 +440,18 @@ def portal_patch_feedback(
     body: PatchNoteBody,
     admin: dict = Depends(current_portal_admin),
 ):
-    _ = item_id, body, admin
-    raise HTTPException(status_code=501, detail="会员反馈表尚未启用")
+    _ = admin
+    try:
+        ok = db.update_member_feedback(
+            int(item_id),
+            status=(body.status or "").strip() or None,
+            admin_note=body.admin_note,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"更新反馈失败: {e}") from e
+    if not ok:
+        raise HTTPException(status_code=404, detail="记录不存在或无变更")
+    return {"ok": True, "id": int(item_id)}
 
 
 @router.get("/member-keyword-requests")
@@ -447,8 +460,18 @@ def portal_keyword_requests(
     limit: int = Query(default=100, ge=1, le=500),
     status: str | None = None,
 ):
-    _ = admin, limit, status
-    return {"items": [], "total": 0}
+    """仅管理员可见：会员在作战台「提交搜词」写入的排队。"""
+    _ = admin
+    try:
+        items = db.list_member_keyword_requests(limit=limit, status=status)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"读取搜词申请失败: {e}") from e
+    pending_n = 0
+    try:
+        pending_n = len(db.list_member_keyword_requests(limit=500, status="pending"))
+    except Exception:
+        pending_n = sum(1 for it in items if str(it.get("status") or "") == "pending")
+    return {"items": items, "total": len(items), "pending_n": pending_n}
 
 
 @router.patch("/member-keyword-requests/{item_id}")
@@ -457,8 +480,21 @@ def portal_patch_keyword(
     body: PatchNoteBody,
     admin: dict = Depends(current_portal_admin),
 ):
-    _ = item_id, body, admin
-    raise HTTPException(status_code=501, detail="关键词申请表尚未启用")
+    _ = admin
+    st = (body.status or "").strip()
+    if st and st not in ("pending", "merged", "rejected"):
+        raise HTTPException(status_code=400, detail="状态仅允许 pending / merged / rejected")
+    try:
+        ok = db.update_member_keyword_request(
+            int(item_id),
+            status=st or None,
+            admin_note=body.admin_note,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"更新搜词申请失败: {e}") from e
+    if not ok:
+        raise HTTPException(status_code=404, detail="记录不存在或无变更")
+    return {"ok": True, "id": int(item_id), "status": st}
 
 
 @router.get("/member-contact")
