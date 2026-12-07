@@ -628,6 +628,20 @@ summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
       clearErr();
     });
   });
+  function safeNext(){
+    try{
+      var n=new URLSearchParams(location.search).get('next')||'';
+      n=String(n||'').trim();
+      if(!n) return '__PREFIX__/hub/';
+      // 仅允许站内相对路径，防开放重定向
+      if(n.indexOf('://')>=0 || n.indexOf('//')===0) return '__PREFIX__/hub/';
+      if(n.charAt(0)!=='/') return '__PREFIX__/hub/';
+      if(n.indexOf('/login')>=0) return '__PREFIX__/hub/';
+      return n;
+    }catch(_e){
+      return '__PREFIX__/hub/';
+    }
+  }
   async function postLogin(url, body, btn){
     clearErr();
     setBusy(btn, true);
@@ -645,7 +659,12 @@ summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
         if(Array.isArray(detail)) detail=detail.map(function(x){return x.msg||JSON.stringify(x);}).join('; ');
         throw new Error(String(detail));
       }
-      location.href='__PREFIX__/hub/';
+      // 若在 iframe 内登录，强制顶层跳转，避免画中画双导航
+      var dest=safeNext();
+      try{
+        if(window.top && window.top!==window.self){ window.top.location.href=dest; return; }
+      }catch(_t){}
+      location.href=dest;
     }catch(e){
       showErr(e&&e.message?e.message:'登录失败');
       setBusy(btn, false);
