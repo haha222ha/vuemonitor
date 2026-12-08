@@ -26,8 +26,8 @@ _SPARK_LRU_CAP = 4
 _PAGE_LRU_CAP = 16
 _FILTER_ORDER_CAP = 6  # 同筛深翻页复用候选序（禁每次扫 26 万）
 _SHARD_LOAD_WORKERS = 2  # 小机并行降压，避免建旁路/深页尖峰 OOM
-_INDEX_FILE = ".ledger_index_v10.pkl"
-_INDEX_VER = 10
+_INDEX_FILE = ".ledger_index_v11.pkl"
+_INDEX_VER = 11  # v11：补 carry / days 真序（禁用 sall 冒充收录天数；综合评分不再掉进 s7）
 _LEAN_PROJECTION = "lean"
 # v3：比货目录补 shelf_time / shop_sales / fans_count / shop_fans
 # v4：店粉/店销归一整数（fans_n / shop_sales_n）便于筛选
@@ -197,6 +197,8 @@ def _build_index(latest: str) -> dict[str, Any]:
     shop_sales_delta: list[int] = []
     shop_fans_delta_30d: list[float] = []
     shop_sales_delta_30d: list[float] = []
+    carry: list[float] = []
+    days_n: list[int] = []
     shard_of: list[int] = []
     local_of: list[int] = []
     gid_to_pos: dict[str, int] = {}
@@ -241,6 +243,19 @@ def _build_index(latest: str) -> dict[str, Any]:
                 price_i = float(it.get("price") or it.get("deal_price") or 0)
             except (TypeError, ValueError):
                 price_i = 0.0
+            try:
+                carry_i = float(it.get("carry_score") or 0)
+            except (TypeError, ValueError):
+                carry_i = 0.0
+            try:
+                days_i = int(
+                    it.get("days_tracked")
+                    or it.get("library_age")
+                    or it.get("active_days_30d")
+                    or 0
+                )
+            except (TypeError, ValueError):
+                days_i = 0
             fn_i, ss_i = _count_n(it)
             try:
                 sfd_i = int(it["shop_fans_delta"]) if it.get("shop_fans_delta") is not None else None
@@ -282,6 +297,8 @@ def _build_index(latest: str) -> dict[str, Any]:
             shop_sales_delta.append(-(10**18) if ssd_i is None else ssd_i)
             shop_fans_delta_30d.append(-1e18 if sfd30_i is None else sfd30_i)
             shop_sales_delta_30d.append(-1e18 if ssd30_i is None else ssd30_i)
+            carry.append(carry_i)
+            days_n.append(days_i)
             shard_of.append(si)
             local_of.append(li)
 
@@ -350,6 +367,12 @@ def _build_index(latest: str) -> dict[str, Any]:
         ),
         reverse=True,
     )
+    order_carry = sorted(
+        range(n), key=lambda i: (carry[i], d7[i], sold[i]), reverse=True
+    )
+    order_days = sorted(
+        range(n), key=lambda i: (days_n[i], d7[i], sold[i]), reverse=True
+    )
 
     return {
         "ver": _INDEX_VER,
@@ -377,6 +400,8 @@ def _build_index(latest: str) -> dict[str, Any]:
         "shop_sales_delta": shop_sales_delta,
         "shop_fans_delta_30d": shop_fans_delta_30d,
         "shop_sales_delta_30d": shop_sales_delta_30d,
+        "carry": carry,
+        "days_n": days_n,
         "shard_of": shard_of,
         "local_of": local_of,
         "gid_to_pos": gid_to_pos,
@@ -403,7 +428,9 @@ def _build_index(latest: str) -> dict[str, Any]:
             "da3": order_da3,
             "da7": order_da7,
             "da15": order_da15,
-            "days": order_sall,  # 无收录天数标量时用全周期增量作弱代理
+            "carry": order_carry,
+            "carry_score": order_carry,
+            "days": order_days,
             "last": order_s7,
             "first": order_s7,
             "first_snap": order_s7,
