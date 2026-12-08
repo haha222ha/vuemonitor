@@ -707,6 +707,77 @@ def _match_signal(idx: dict[str, Any], i: int, signal: str) -> bool:
     return True
 
 
+def _coerce_sort_key_dir(raw: str) -> tuple[str, str]:
+    """把 sort= 收成 (orders键, asc|desc)。
+
+    实锤：旧实现 orders.get(sort)||orders.get('s7')；前端若传 s3:desc / amount:asc
+    会整段 miss，全员掉进 s7 →「只有近7对 / 升降无效 / 销售额乱」。
+    裸键 s3/amount/sold 与带 :desc/:asc 都要认。
+    """
+    text = (raw or "s7").strip().lower() or "s7"
+    if ":" in text:
+        key_raw, dir_raw = text.split(":", 1)
+        direction = (
+            "asc"
+            if str(dir_raw).strip().lower() in ("asc", "ascending", "up", "1")
+            else "desc"
+        )
+        key = (key_raw or "s7").strip() or "s7"
+    else:
+        key, direction = text, "desc"
+    if key in ("sold_amount", "amount"):
+        key = "amount"
+    elif key in ("sold_num", "sold"):
+        key = "sold"
+    elif key in ("sum_delta_3d", "delta3", "dailysold3"):
+        key = "s3"
+    elif key in ("sum_delta_7d", "delta7", "dailysold7", "delta"):
+        key = "s7"
+    elif key in ("sum_delta_15d", "delta15", "dailysold15"):
+        key = "s15"
+    elif key in ("sum_delta_30d", "delta30", "dailysold30"):
+        key = "s30"
+    elif key in ("sum_delta_all", "delta_all", "sall"):
+        key = "sall"
+    elif key in ("a_3d", "a3"):
+        key = "a3"
+    elif key in ("actual_gr", "gr"):
+        key = "gr"
+    elif key in ("carry_score", "carry"):
+        key = "carry"
+    elif key in ("deal_price", "price"):
+        key = "price"
+    elif key in ("fans", "fans_count", "fans_n"):
+        key = "fans"
+    elif key in ("shopsales", "shop_sales", "shop_sales_n", "shopsales"):
+        key = "shopsales"
+    elif key in ("shopfansdelta", "shop_fans_delta", "shopfansdelta"):
+        key = "shopfansdelta"
+    elif key in ("shopsalesdelta", "shop_sales_delta", "shopsalesdelta"):
+        key = "shopsalesdelta"
+    elif key in ("shopfansdelta30", "shop_fans_delta_30d"):
+        key = "shopfansdelta30"
+    elif key in ("shopsalesdelta30", "shop_sales_delta_30d"):
+        key = "shopsalesdelta30"
+    elif key in ("fansold", "fans_sold", "fanssold"):
+        key = "fansold"
+    elif key in ("gr3", "soldgr3", "amountgr3"):
+        key = "gr3"
+    elif key in ("gr7", "soldgr7", "amountgr7"):
+        key = "gr7"
+    elif key in ("gr15", "soldgr15", "amountgr15"):
+        key = "gr15"
+    elif key in ("da3", "dailyamount3"):
+        key = "da3"
+    elif key in ("da7", "dailyamount7"):
+        key = "da7"
+    elif key in ("da15", "dailyamount15"):
+        key = "da15"
+    elif key in ("days", "days_tracked"):
+        key = "days"
+    return key, direction
+
+
 def _filtered_order(
     idx: dict[str, Any],
     *,
@@ -731,38 +802,7 @@ def _filtered_order(
 ) -> list[int]:
     """有筛时缓存候选序；无筛直接返回 orders 引用（禁止 list 全拷）。"""
     orders = idx.get("orders") or {}
-    if sort in ("fans", "fans_count", "fans_n"):
-        sort = "fans"
-    elif sort in ("shopsales", "shop_sales", "shop_sales_n", "shopSales"):
-        sort = "shopsales"
-    elif sort in ("shopfansdelta", "shop_fans_delta", "shopFansDelta"):
-        sort = "shopfansdelta"
-    elif sort in ("shopsalesdelta", "shop_sales_delta", "shopSalesDelta"):
-        sort = "shopsalesdelta"
-    elif sort in ("shopfansdelta30", "shop_fans_delta_30d", "shopFansDelta30"):
-        sort = "shopfansdelta30"
-    elif sort in ("shopsalesdelta30", "shop_sales_delta_30d", "shopSalesDelta30"):
-        sort = "shopsalesdelta30"
-    elif sort in ("fansold", "fansSold", "fans_sold"):
-        sort = "fansold"
-    elif sort in ("gr3", "soldGr3", "amountGr3"):
-        sort = "gr3"
-    elif sort in ("gr7", "soldGr7", "amountGr7"):
-        sort = "gr7"
-    elif sort in ("gr15", "soldGr15", "amountGr15"):
-        sort = "gr15"
-    elif sort in ("da3", "dailyAmount3"):
-        sort = "da3"
-    elif sort in ("da7", "dailyAmount7"):
-        sort = "da7"
-    elif sort in ("da15", "dailyAmount15"):
-        sort = "da15"
-    elif sort in ("dailySold3",):
-        sort = "s3"
-    elif sort in ("dailySold7",):
-        sort = "s7"
-    elif sort in ("dailySold15",):
-        sort = "s15"
+    sort, direction = _coerce_sort_key_dir(sort)
     base = orders.get(sort) or orders.get("s7") or []
     scene_l3 = (scene_l3 or "").strip()
     signal = (signal or "").strip().lower()
@@ -787,9 +827,12 @@ def _filtered_order(
         and min_shop_sales is None
         and max_shop_sales is None
     ):
+        # 升序必须拷贝再反转，禁止 reverse 污染全库 orders 引用
+        if direction == "asc":
+            return list(reversed(base))
         return base
     fkey = (
-        f"{sort}|q={q}|l2={scene_l2}|l3={scene_l3}|md7={min_delta7}"
+        f"{sort}:{direction}|q={q}|l2={scene_l2}|l3={scene_l3}|md7={min_delta7}"
         f"|sold={min_sold}-{max_sold}|price={min_price}-{max_price}"
         f"|gr={min_gr}|a3={min_a3}"
         f"|fans={min_fans}-{max_fans}|ss={min_shop_sales}-{max_shop_sales}"
@@ -893,6 +936,8 @@ def _filtered_order(
         if signal and not _match_signal(idx, i, signal):
             continue
         order.append(i)
+    if direction == "asc":
+        order.reverse()
     _lru_put(_FILTER_ORDER_LRU, fkey, order)
     return order
 
@@ -1092,39 +1137,9 @@ def query_goods_ledger(
 ) -> dict[str, Any]:
     limit = max(1, min(int(limit or 50), 200))
     offset = max(0, int(offset or 0))
-    sort = (sort or "s7").strip().lower() or "s7"
-    if sort in ("fans_count", "fans_n"):
-        sort = "fans"
-    elif sort in ("shop_sales", "shop_sales_n", "shopsales"):
-        sort = "shopsales"
-    elif sort in ("shopfansdelta", "shop_fans_delta"):
-        sort = "shopfansdelta"
-    elif sort in ("shopsalesdelta", "shop_sales_delta"):
-        sort = "shopsalesdelta"
-    elif sort in ("shopfansdelta30", "shop_fans_delta_30d"):
-        sort = "shopfansdelta30"
-    elif sort in ("shopsalesdelta30", "shop_sales_delta_30d"):
-        sort = "shopsalesdelta30"
-    elif sort in ("fansSold", "fans_sold"):
-        sort = "fansold"
-    elif sort in ("soldGr3", "amountGr3"):
-        sort = "gr3"
-    elif sort in ("soldGr7", "amountGr7"):
-        sort = "gr7"
-    elif sort in ("soldGr15", "amountGr15"):
-        sort = "gr15"
-    elif sort in ("dailyAmount3",):
-        sort = "da3"
-    elif sort in ("dailyAmount7",):
-        sort = "da7"
-    elif sort in ("dailyAmount15",):
-        sort = "da15"
-    elif sort in ("dailySold3",):
-        sort = "s3"
-    elif sort in ("dailySold7",):
-        sort = "s7"
-    elif sort in ("dailySold15",):
-        sort = "s15"
+    sort_key, sort_dir = _coerce_sort_key_dir(sort)
+    # 带方向传给 _filtered_order（内部再 coerce 一次也幂等）
+    sort = f"{sort_key}:{sort_dir}"
     q = (q or "").strip().lower()
     scene_l2 = (scene_l2 or "").strip()
     scene_l3 = (scene_l3 or "").strip()
