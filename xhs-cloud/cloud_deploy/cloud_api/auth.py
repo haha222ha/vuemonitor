@@ -142,8 +142,26 @@ def _decode_token_payload(
         raise HTTPException(status_code=401, detail=f"无效令牌: {e}") from e
 
 
+_WEAK_SECRET_MARKERS = frozenset({
+    "",
+    "change-me",
+    "change-me-sync-key-long-random",
+    "change-me-jwt-secret-long-random",
+    "change-me-settings-secret-long-random",
+})
+
+
+def _is_weak_secret(value: str | None) -> bool:
+    v = (value or "").strip()
+    if v in _WEAK_SECRET_MARKERS:
+        return True
+    return len(v) < 16
+
+
 def verify_sync_key(x_sync_key: str | None = Header(default=None, alias="X-Sync-Key")) -> None:
     s = get_settings()
+    if _is_weak_secret(s.xhs_cloud_sync_key):
+        raise HTTPException(status_code=503, detail="Sync Key 未配置或过弱，拒绝鉴权")
     if not x_sync_key or not hmac.compare_digest(x_sync_key, s.xhs_cloud_sync_key):
         raise HTTPException(status_code=401, detail="Sync Key 无效")
 
@@ -155,8 +173,8 @@ def verify_agent_access(
     """本地采集 Agent 专用鉴权（禁止回落 Sync Key，可配 IP 白名单）。"""
     s = get_settings()
     expected = (s.xhs_local_agent_key or "").strip()
-    if not expected:
-        raise HTTPException(status_code=503, detail="未配置 XHS_LOCAL_AGENT_KEY")
+    if not expected or _is_weak_secret(expected):
+        raise HTTPException(status_code=503, detail="未配置或过弱的 XHS_LOCAL_AGENT_KEY")
     if not x_agent_key or not hmac.compare_digest(x_agent_key, expected):
         raise HTTPException(status_code=401, detail="Agent Key 无效")
     allowlist = (s.xhs_agent_ip_allowlist or "").strip()
@@ -207,7 +225,8 @@ def member_auth_response(payload: dict) -> JSONResponse:
 
 def clear_member_cookie_response(payload: dict | None = None) -> JSONResponse:
     resp = JSONResponse(content=payload or {"message": "已退出"})
-    resp.delete_cookie(MEMBER_COOKIE, path="/", samesite="lax")
+    # 须与 set_cookie(secure/samesite/path) 一致，否则 HTTPS 下清不掉
+    resp.delete_cookie(MEMBER_COOKIE, path="/", samesite="lax", secure=True)
     return resp
 
 

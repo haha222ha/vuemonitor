@@ -78,10 +78,48 @@ app.include_router(portal_admin_router)
 app.include_router(public_catalog_router)
 
 
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    """基础安全响应头；鉴权面禁止缓存。"""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=(), payment=()",
+    )
+    path = request.url.path or ""
+    if (
+        path.startswith("/api/v1/auth/")
+        or path.startswith("/api/v1/admin/")
+        or path.startswith("/api/v1/sync/")
+        or path.startswith("/api/v1/member/change-")
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
 @app.on_event("startup")
 def _startup():
     db.init_db()
     db.ensure_admin()
+    try:
+        from cloud_deploy.cloud_api.auth import _is_weak_secret
+
+        s = get_settings()
+        weak = []
+        if _is_weak_secret(s.xhs_cloud_sync_key):
+            weak.append("XHS_CLOUD_SYNC_KEY")
+        if _is_weak_secret(s.xhs_cloud_jwt_secret):
+            weak.append("XHS_CLOUD_JWT_SECRET")
+        if _is_weak_secret(s.xhs_cloud_admin_pass):
+            weak.append("XHS_CLOUD_ADMIN_PASS")
+        if weak:
+            print(f"[security] WARNING weak/default secrets: {', '.join(weak)}")
+    except Exception:
+        pass
     try:
         from cloud_deploy.scripts.insight_llm_runtime import apply_admin_insight_llm
 
