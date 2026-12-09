@@ -158,12 +158,20 @@ def _is_weak_secret(value: str | None) -> bool:
     return len(v) < 16
 
 
-def verify_sync_key(x_sync_key: str | None = Header(default=None, alias="X-Sync-Key")) -> None:
+def verify_sync_key(
+    request: Request,
+    x_sync_key: str | None = Header(default=None, alias="X-Sync-Key"),
+) -> None:
+    """管理/同步面鉴权；错误 Key 按 IP 限速，防撞库。"""
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="sync-key")
     s = get_settings()
     if _is_weak_secret(s.xhs_cloud_sync_key):
         raise HTTPException(status_code=503, detail="Sync Key 未配置或过弱，拒绝鉴权")
     if not x_sync_key or not hmac.compare_digest(x_sync_key, s.xhs_cloud_sync_key):
+        record_auth_fail(ip, bucket="sync-key")
         raise HTTPException(status_code=401, detail="Sync Key 无效")
+    clear_auth_fails(ip, bucket="sync-key")
 
 
 def verify_agent_access(
@@ -171,17 +179,20 @@ def verify_agent_access(
     x_agent_key: str | None = Header(default=None, alias="X-Agent-Key"),
 ) -> None:
     """本地采集 Agent 专用鉴权（禁止回落 Sync Key，可配 IP 白名单）。"""
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="agent-key")
     s = get_settings()
     expected = (s.xhs_local_agent_key or "").strip()
     if not expected or _is_weak_secret(expected):
         raise HTTPException(status_code=503, detail="未配置或过弱的 XHS_LOCAL_AGENT_KEY")
     if not x_agent_key or not hmac.compare_digest(x_agent_key, expected):
+        record_auth_fail(ip, bucket="agent-key")
         raise HTTPException(status_code=401, detail="Agent Key 无效")
+    clear_auth_fails(ip, bucket="agent-key")
     allowlist = (s.xhs_agent_ip_allowlist or "").strip()
     if not allowlist:
         return
     # Agent 白名单场景下需要真实客户端 IP：显式信任反代时才用 XFF
-    ip = client_ip(request)
     allowed = {x.strip() for x in allowlist.split(",") if x.strip()}
     if ip not in allowed:
         raise HTTPException(status_code=403, detail="IP 未授权")
