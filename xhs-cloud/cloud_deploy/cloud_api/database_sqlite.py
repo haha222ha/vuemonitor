@@ -377,6 +377,21 @@ def verify_member_session(user_id: int, device_id: str, session_version: int) ->
     )
 
 
+def invalidate_all_member_sessions(user_id: int) -> None:
+    conn = _conn()
+    c = conn.cursor()
+    c.execute(
+        """UPDATE users SET
+               pc_session_version = COALESCE(pc_session_version, 0) + 1,
+               web_session_version = COALESCE(web_session_version, 0) + 1,
+               session_version = COALESCE(session_version, 0) + 1
+           WHERE id=?""",
+        (int(user_id),),
+    )
+    conn.commit()
+    conn.close()
+
+
 def _hash_password(password: str, salt: str | None = None) -> str:
     from cloud_deploy.cloud_api.password_crypto import hash_password
 
@@ -855,13 +870,7 @@ def list_auth_codes(limit: int = 100, status: str | None = None) -> list[dict]:
 def revoke_auth_code(code: str) -> dict:
     conn = _conn()
     c = conn.cursor()
-    norm = _normalize_code(code)
-    c.execute(
-        """SELECT id, code, status FROM auth_codes
-           WHERE REPLACE(REPLACE(UPPER(code), '-', ''), ' ', '') = ?""",
-        (norm,),
-    )
-    row = c.fetchone()
+    row = _fetch_auth_code(c, code)
     if not row:
         conn.close()
         raise ValueError("授权码不存在")
@@ -869,9 +878,25 @@ def revoke_auth_code(code: str) -> dict:
         conn.close()
         raise ValueError("授权码已被吊销")
     c.execute("UPDATE auth_codes SET status='revoked' WHERE id=?", (row["id"],))
+    c.execute(
+        "SELECT DISTINCT user_id FROM auth_code_activations WHERE auth_code_id=?",
+        (row["id"],),
+    )
+    user_ids = [int(r["user_id"] if isinstance(r, dict) else r[0]) for r in (c.fetchall() or [])]
+    kicked = 0
+    for uid in user_ids:
+        c.execute(
+            """UPDATE users SET
+                   pc_session_version = COALESCE(pc_session_version, 0) + 1,
+                   web_session_version = COALESCE(web_session_version, 0) + 1,
+                   session_version = COALESCE(session_version, 0) + 1
+               WHERE id=?""",
+            (uid,),
+        )
+        kicked += 1
     conn.commit()
     conn.close()
-    return {"code": row["code"], "status": "revoked"}
+    return {"code": row["code"], "status": "revoked", "sessions_kicked": kicked}
 
 
 def get_admin_stats() -> dict:
@@ -1070,7 +1095,13 @@ def login_with_auth_code(code: str) -> dict:
         raise
 
 
-def change_password(user_id: int, new_password: str, current_password: str | None = None) -> None:
+def change_password(
+    user_id: int,
+    new_password: str,
+    current_password: str | None = None,
+    *,
+    require_current: bool = False,
+) -> None:
     if len(new_password or "") < 6:
         raise ValueError("新密码至少 6 位")
     conn = _conn()
@@ -1080,7 +1111,14 @@ def change_password(user_id: int, new_password: str, current_password: str | Non
     if not row:
         conn.close()
         raise ValueError("用户不存在")
-    if current_password:
+    if require_current:
+        if not (current_password or "").strip():
+            conn.close()
+            raise ValueError("请填写当前密码")
+        if not _verify_password(current_password, row["password_hash"]):
+            conn.close()
+            raise ValueError("当前密码不正确")
+    elif current_password:
         if not _verify_password(current_password, row["password_hash"]):
             conn.close()
             raise ValueError("当前密码不正确")

@@ -814,6 +814,25 @@ def verify_member_session(user_id: int, device_id: str, session_version: int) ->
     )
 
 
+def invalidate_all_member_sessions(user_id: int) -> None:
+    """抬升 PC/Web（及旧单槽）session_version，使现有 JWT 全部失效。"""
+    conn = _conn()
+    try:
+        with conn.cursor() as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            c.execute(
+                """UPDATE users SET
+                       pc_session_version = COALESCE(pc_session_version, 0) + 1,
+                       web_session_version = COALESCE(web_session_version, 0) + 1,
+                       session_version = COALESCE(session_version, 0) + 1
+                   WHERE id=%s""",
+                (int(user_id),),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def get_active_member(user_id: int) -> dict | None:
     conn = _conn()
     try:
@@ -1401,6 +1420,7 @@ def list_auth_codes(limit: int = 100, status: str | None = None) -> list[dict]:
 
 def revoke_auth_code(code: str) -> dict:
     conn = _conn()
+    kicked = 0
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
             c.execute("SET search_path TO xhs_monitor, public")
@@ -1410,8 +1430,27 @@ def revoke_auth_code(code: str) -> dict:
             if row["status"] == "revoked":
                 raise ValueError("授权码已被吊销")
             c.execute("UPDATE auth_codes SET status='revoked' WHERE id=%s", (row["id"],))
+            c.execute(
+                "SELECT DISTINCT user_id FROM auth_code_activations WHERE auth_code_id=%s",
+                (row["id"],),
+            )
+            user_ids = [int(r["user_id"]) for r in (c.fetchall() or []) if r and r.get("user_id")]
+            for uid in user_ids:
+                c.execute(
+                    """UPDATE users SET
+                           pc_session_version = COALESCE(pc_session_version, 0) + 1,
+                           web_session_version = COALESCE(web_session_version, 0) + 1,
+                           session_version = COALESCE(session_version, 0) + 1
+                       WHERE id=%s""",
+                    (uid,),
+                )
+                kicked += 1
         conn.commit()
-        return {"code": row["code"], "status": "revoked"}
+        return {
+            "code": row["code"],
+            "status": "revoked",
+            "sessions_kicked": kicked,
+        }
     finally:
         conn.close()
 
@@ -1655,7 +1694,13 @@ def login_with_auth_code(code: str) -> dict:
         raise
 
 
-def change_password(user_id: int, new_password: str, current_password: str | None = None) -> None:
+def change_password(
+    user_id: int,
+    new_password: str,
+    current_password: str | None = None,
+    *,
+    require_current: bool = False,
+) -> None:
     if len(new_password or "") < 6:
         raise ValueError("新密码至少 6 位")
     conn = _conn()
@@ -1666,8 +1711,14 @@ def change_password(user_id: int, new_password: str, current_password: str | Non
             row = c.fetchone()
             if not row:
                 raise ValueError("用户不存在")
-            if current_password and not _verify_password(current_password, row["password_hash"]):
-                raise ValueError("当前密码不正确")
+            if require_current:
+                if not (current_password or "").strip():
+                    raise ValueError("请填写当前密码")
+                if not _verify_password(current_password, row["password_hash"]):
+                    raise ValueError("当前密码不正确")
+            elif current_password:
+                if not _verify_password(current_password, row["password_hash"]):
+                    raise ValueError("当前密码不正确")
             c.execute(
                 "UPDATE users SET password_hash=%s WHERE id=%s",
                 (_hash_password(new_password), user_id),

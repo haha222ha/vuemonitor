@@ -121,7 +121,7 @@
       <div class="field"><label for="userPwd">当前密码（必填）</label><input id="userPwd" type="password" autocomplete="current-password" /></div>
       <button class="btn block" type="button" onclick="doChangeUsername()">保存用户名</button>
       <h3 style="margin:20px 0 8px;font-size:15px">修改密码</h3>
-      <div class="field"><label for="pwdCurrent">当前密码（可选）</label><input id="pwdCurrent" type="password" autocomplete="current-password" /></div>
+      <div class="field"><label for="pwdCurrent">当前密码（必填）</label><input id="pwdCurrent" type="password" autocomplete="current-password" /></div>
       <div class="field"><label for="pwdNew">新密码（至少 6 位）</label><input id="pwdNew" type="password" autocomplete="new-password" onkeydown="if(event.key==='Enter')doChangePassword()" /></div>
       <button class="btn block" type="button" onclick="doChangePassword()">保存新密码</button>
     </section>
@@ -332,7 +332,12 @@
 
   window.doChangePassword = async function () {
     showMsg("");
+    var cp = ($("pwdCurrent").value || "").trim();
     var np = $("pwdNew").value || "";
+    if (!cp) {
+      showMsg("请填写当前密码", "warn");
+      return;
+    }
     if (np.length < 6) {
       showMsg("新密码至少 6 位", "warn");
       return;
@@ -342,7 +347,7 @@
         method: "POST",
         auth: true,
         body: {
-          current_password: $("pwdCurrent").value || "",
+          current_password: cp,
           new_password: np,
         },
       });

@@ -380,7 +380,12 @@ def change_member_password(
 ) -> str | None:
     """改密；默认抬升会话版本挤掉其它端。若提供 device_id 则签发新 JWT 给当前端。"""
     try:
-        db.change_password(user_id, new_password, current_password=current_password)
+        db.change_password(
+            user_id,
+            new_password,
+            current_password=current_password,
+            require_current=True,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     if not rotate_session:

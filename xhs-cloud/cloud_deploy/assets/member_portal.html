@@ -653,7 +653,7 @@ th.check-col,td.check-col{width:42px;text-align:center;padding-left:8px;padding-
         <div class="field"><label>当前密码（改用户名必填）</label><input id="userPwd" type="password" autocomplete="current-password" placeholder="验证身份"></div>
         <button class="btn btn-ghost btn-block" type="button" onclick="doChangeUsername()">保存用户名</button>
         <div style="height:12px"></div>
-        <div class="field"><label>当前密码（可选）</label><input id="pwdCurrent" type="password" autocomplete="current-password" placeholder="记得旧密码时填写，忘记可留空"></div>
+        <div class="field"><label>当前密码（必填）</label><input id="pwdCurrent" type="password" autocomplete="current-password" placeholder="验证身份；忘记请用邮箱找回"></div>
         <div class="field"><label>新密码（至少 6 位）</label><input id="pwdNew" type="password" autocomplete="new-password" enterkeyhint="go" onkeydown="if(event.key==='Enter')doChangePassword()"></div>
         <button class="btn btn-primary btn-block" onclick="doChangePassword()">保存新密码</button>
       </div>
@@ -2276,7 +2276,15 @@ async function doChangeUsername() {
 async function doChangePassword() {
   const dashMsg = document.getElementById('dashMsg');
   const new_password = document.getElementById('pwdNew').value;
-  const current_password = document.getElementById('pwdCurrent').value;
+  const current_password = (document.getElementById('pwdCurrent').value || '').trim();
+  if (!current_password) {
+    showMsg(dashMsg, '请填写当前密码', 'error');
+    return;
+  }
+  if ((new_password || '').length < 6) {
+    showMsg(dashMsg, '新密码至少 6 位', 'error');
+    return;
+  }
   try {
     const res = await api('/api/v1/member/change-password', {
       method: 'POST',

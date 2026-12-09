@@ -105,7 +105,7 @@ class LoginCodeBody(DeviceAuthBody):
 
 class ChangePasswordBody(BaseModel):
     new_password: str = Field(..., min_length=6, max_length=128)
-    current_password: str = Field(default="")
+    current_password: str = Field(..., min_length=1, max_length=128)
 
 
 class ChangeUsernameBody(BaseModel):
