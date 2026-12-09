@@ -114,8 +114,13 @@
     </section>
 
     <section id="securityCard" class="card hidden">
-      <h2>修改密码</h2>
-      <p class="hint">设置后可用新密码登录作战台与本页。记得旧密码时请填写「当前密码」。</p>
+      <h2>账号安全</h2>
+      <p class="hint">授权码首开会自动分配账号（初始用户名/密码=授权码）。可在此改用户名与密码；改完后授权码仍可登录同一账号。</p>
+      <h3 style="margin:16px 0 8px;font-size:15px">修改用户名</h3>
+      <div class="field"><label for="userNew">新用户名（至少 3 位）</label><input id="userNew" autocomplete="username" /></div>
+      <div class="field"><label for="userPwd">当前密码（必填）</label><input id="userPwd" type="password" autocomplete="current-password" /></div>
+      <button class="btn block" type="button" onclick="doChangeUsername()">保存用户名</button>
+      <h3 style="margin:20px 0 8px;font-size:15px">修改密码</h3>
       <div class="field"><label for="pwdCurrent">当前密码（可选）</label><input id="pwdCurrent" type="password" autocomplete="current-password" /></div>
       <div class="field"><label for="pwdNew">新密码（至少 6 位）</label><input id="pwdNew" type="password" autocomplete="new-password" onkeydown="if(event.key==='Enter')doChangePassword()" /></div>
       <button class="btn block" type="button" onclick="doChangePassword()">保存新密码</button>
@@ -285,10 +290,43 @@
       });
       saveToken(data.access_token);
       renderProfile(data.membership || {});
-      showMsg("授权码登录成功", "ok");
+      if (data.provisioned_now || (data.membership && data.membership.provisioned_now)) {
+        showMsg(data.message || "已自动开通：初始用户名/密码均为授权码，请尽快修改", "ok");
+      } else {
+        showMsg("授权码登录成功", "ok");
+      }
       await reloadProfile();
     } catch (e) {
       showMsg(e.message || "登录失败", "err");
+    }
+  };
+
+  window.doChangeUsername = async function () {
+    showMsg("");
+    var nu = ($("userNew").value || "").trim();
+    var cp = $("userPwd").value || "";
+    if (nu.length < 3) {
+      showMsg("新用户名至少 3 位", "warn");
+      return;
+    }
+    if (!cp) {
+      showMsg("修改用户名需要填写当前密码", "warn");
+      return;
+    }
+    try {
+      var res = await api("/api/v1/member/change-username", {
+        method: "POST",
+        auth: true,
+        body: { new_username: nu, current_password: cp },
+      });
+      if (res.access_token) saveToken(res.access_token);
+      $("userNew").value = "";
+      $("userPwd").value = "";
+      if (res.membership) renderProfile(res.membership);
+      showMsg(res.message || "用户名已更新", "ok");
+      await reloadProfile();
+    } catch (e) {
+      showMsg(e.message || "修改失败", "err");
     }
   };
 
@@ -308,6 +346,7 @@
           new_password: np,
         },
       });
+      if (res.access_token) saveToken(res.access_token);
       $("pwdCurrent").value = "";
       $("pwdNew").value = "";
       showMsg(res.message || "密码已更新，请牢记新密码", "ok");

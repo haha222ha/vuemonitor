@@ -1532,8 +1532,16 @@ def login_with_auth_code(code: str) -> dict:
     if not auto_open:
         raise ValueError("授权码尚未开通，请购买会员完成首次开通")
     try:
-        # 首开：用户名/初始密码均为授权码（可随后在会员中心改密）
-        return register_with_auth_code(username, code, code)
+        # 首开：自动分配账号（默认用户名/初始密码=授权码）；可随后在会员中心改用户名与密码
+        # 授权码登录能力保留：改账密后仍可用授权码登录同一账号
+        profile = register_with_auth_code(username, code, code)
+        if isinstance(profile, dict):
+            profile = dict(profile)
+            profile["provisioned_now"] = True
+            profile["credential_hint"] = (
+                "已自动开通账号：初始用户名与密码均为本授权码，请尽快到会员中心修改"
+            )
+        return profile
     except ValueError as e:
         msg = str(e)
         if "用户名已存在" in msg:
@@ -1562,6 +1570,40 @@ def change_password(user_id: int, new_password: str, current_password: str | Non
                 (_hash_password(new_password), user_id),
             )
         conn.commit()
+    finally:
+        conn.close()
+
+
+def change_username(user_id: int, new_username: str, current_password: str) -> str:
+    """会员自助改用户名（须验证当前密码；授权码登录能力不变）。"""
+    username = (new_username or "").strip()
+    if len(username) < 3:
+        raise ValueError("用户名至少 3 个字符")
+    if len(username) > 64:
+        raise ValueError("用户名过长")
+    if any(ch.isspace() for ch in username):
+        raise ValueError("用户名不能包含空格")
+    if not (current_password or "").strip():
+        raise ValueError("修改用户名需要验证当前密码")
+    conn = _conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            c.execute("SELECT username, password_hash FROM users WHERE id=%s", (user_id,))
+            row = c.fetchone()
+            if not row:
+                raise ValueError("用户不存在")
+            if not _verify_password(current_password, row["password_hash"]):
+                raise ValueError("当前密码不正确")
+            old = (row["username"] or "").strip()
+            if username == old:
+                return old
+            c.execute("SELECT id FROM users WHERE username=%s AND id<>%s", (username, user_id))
+            if c.fetchone():
+                raise ValueError("用户名已被占用，请换一个")
+            c.execute("UPDATE users SET username=%s WHERE id=%s", (username, user_id))
+        conn.commit()
+        return username
     finally:
         conn.close()
 

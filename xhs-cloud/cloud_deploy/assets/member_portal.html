@@ -647,8 +647,12 @@ th.check-col,td.check-col{width:42px;text-align:center;padding-left:8px;padding-
         </details>
       </div>
       <div class="renew-box">
-        <div class="section-title" style="margin-bottom:10px">安全 · 修改密码</div>
-        <p style="font-size:13px;color:var(--text2);margin-bottom:12px">设置或修改登录密码后，下次可用「账号密码」登录作战台与会员中心。</p>
+        <div class="section-title" style="margin-bottom:10px">安全 · 账号与密码</div>
+        <p style="font-size:13px;color:var(--text2);margin-bottom:12px">授权码首开会自动分配账号（初始用户名/密码=授权码）。可在此修改；改完后授权码仍可登录同一账号。</p>
+        <div class="field"><label>新用户名（至少 3 位）</label><input id="userNew" autocomplete="username" placeholder="想改成好记的用户名"></div>
+        <div class="field"><label>当前密码（改用户名必填）</label><input id="userPwd" type="password" autocomplete="current-password" placeholder="验证身份"></div>
+        <button class="btn btn-ghost btn-block" type="button" onclick="doChangeUsername()">保存用户名</button>
+        <div style="height:12px"></div>
         <div class="field"><label>当前密码（可选）</label><input id="pwdCurrent" type="password" autocomplete="current-password" placeholder="记得旧密码时填写，忘记可留空"></div>
         <div class="field"><label>新密码（至少 6 位）</label><input id="pwdNew" type="password" autocomplete="new-password" enterkeyhint="go" onkeydown="if(event.key==='Enter')doChangePassword()"></div>
         <button class="btn btn-primary btn-block" onclick="doChangePassword()">保存新密码</button>
@@ -2183,7 +2187,15 @@ async function doLoginCode() {
     saveSession(res.access_token, res.membership, username);
     document.getElementById('loginCode').value = '';
     await loadDashboard(false);
-    showMsg(authMsg, '', 'ok');
+    if (res.provisioned_now || (res.membership && res.membership.provisioned_now)) {
+      showMsg(
+        document.getElementById('dashMsg') || authMsg,
+        res.message || '已自动开通：初始用户名/密码均为授权码，请尽快在「账号」里修改',
+        'ok'
+      );
+    } else {
+      showMsg(authMsg, '', 'ok');
+    }
   } catch (e) {
     showMsg(authMsg, e.message, 'error');
   }
@@ -2238,6 +2250,33 @@ async function doResetPassword() {
   }
 }
 
+async function doChangeUsername() {
+  const dashMsg = document.getElementById('dashMsg');
+  const new_username = (document.getElementById('userNew')?.value || '').trim();
+  const current_password = document.getElementById('userPwd')?.value || '';
+  if (new_username.length < 3) return showMsg(dashMsg, '新用户名至少 3 位', 'error');
+  if (!current_password) return showMsg(dashMsg, '修改用户名需要填写当前密码', 'error');
+  try {
+    const res = await api('/api/v1/member/change-username', {
+      method: 'POST',
+      auth: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ new_username, current_password }),
+    });
+    if (res.access_token) {
+      saveSession(res.access_token, res.membership, (res.membership && res.membership.username) || new_username);
+    }
+    const uEl = document.getElementById('userNew');
+    const pEl = document.getElementById('userPwd');
+    if (uEl) uEl.value = '';
+    if (pEl) pEl.value = '';
+    await loadDashboard(false);
+    showMsg(dashMsg, res.message || '用户名已更新', 'ok');
+  } catch (e) {
+    showMsg(dashMsg, e.message, 'error');
+  }
+}
+
 async function doChangePassword() {
   const dashMsg = document.getElementById('dashMsg');
   const new_password = document.getElementById('pwdNew').value;
@@ -2249,6 +2288,11 @@ async function doChangePassword() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ new_password, current_password })
     });
+    if (res.access_token && res.membership) {
+      saveSession(res.access_token, res.membership, res.membership.username || '');
+    } else if (res.access_token) {
+      try { localStorage.setItem('xhs_member_token', res.access_token); } catch (_) {}
+    }
     document.getElementById('pwdCurrent').value = '';
     document.getElementById('pwdNew').value = '';
     showMsg(dashMsg, res.message || '密码已更新', 'ok');

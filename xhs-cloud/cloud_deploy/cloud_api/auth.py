@@ -323,12 +323,18 @@ def login_member_by_code(
     except ValueError as e:
         raise HTTPException(status_code=401, detail=str(e)) from e
     token = issue_member_token(profile["id"], profile["username"], device_id, device_label)
-    return {
+    out = {
         "access_token": token,
         "token_type": "bearer",
         "membership": profile,
         "login_method": "auth_code",
     }
+    if profile.get("provisioned_now"):
+        out["provisioned_now"] = True
+        out["message"] = profile.get("credential_hint") or (
+            "已自动开通账号：初始用户名与密码均为本授权码，请尽快到会员中心修改"
+        )
+    return out
 
 
 def refresh_member_token(token: str) -> dict:
@@ -398,3 +404,26 @@ def change_member_password(
             raise HTTPException(status_code=400, detail=str(e)) from e
         return None
     return issue_member_token(user_id, username, did, device_label or "password-change")
+
+
+def change_member_username(
+    user_id: int,
+    new_username: str,
+    current_password: str,
+    *,
+    device_id: str = "",
+    device_label: str = "",
+) -> str:
+    """改用户名并轮换会话；授权码仍可登录同一账号。"""
+    try:
+        username = db.change_username(user_id, new_username, current_password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    did = (device_id or "").strip() or "web:USERNAME-CHANGE"
+    # 抬升会话使旧 JWT（含旧 username claim）失效，并给当前端新票
+    return issue_member_token(
+        user_id,
+        username,
+        did,
+        device_label or "username-change",
+    )

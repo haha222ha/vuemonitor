@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from cloud_deploy.cloud_api import database as db
 from cloud_deploy.cloud_api.auth import (
     change_member_password,
+    change_member_username,
     clear_auth_fails,
     clear_member_cookie_response,
     client_ip,
@@ -105,6 +106,11 @@ class LoginCodeBody(DeviceAuthBody):
 class ChangePasswordBody(BaseModel):
     new_password: str = Field(..., min_length=6, max_length=128)
     current_password: str = Field(default="")
+
+
+class ChangeUsernameBody(BaseModel):
+    new_username: str = Field(..., min_length=3, max_length=64)
+    current_password: str = Field(..., min_length=1, max_length=128)
 
 
 class RegisterBody(DeviceAuthBody):
@@ -694,6 +700,40 @@ def member_change_password(
             "membership": profile,
         })
     return {"message": "密码已更新，请重新登录"}
+
+
+@app.post("/api/v1/member/change-username")
+def member_change_username(
+    body: ChangeUsernameBody,
+    request: Request,
+    user: dict = Depends(current_user),
+    cred: HTTPAuthorizationCredentials | None = Depends(security),
+):
+    """自助改用户名；授权码登录同一账号的能力保持不变。"""
+    token = resolve_member_token(cred, request)
+    device_id = ""
+    try:
+        if token:
+            device_id = str(decode_token(token).get("did") or "").strip()
+    except HTTPException:
+        device_id = ""
+    new_token = change_member_username(
+        user["id"],
+        body.new_username,
+        body.current_password,
+        device_id=device_id,
+        device_label="username-change",
+    )
+    profile = db.get_member_profile(user["id"]) or {
+        "id": user["id"],
+        "username": body.new_username.strip(),
+    }
+    return member_auth_response({
+        "message": "用户名已更新；授权码仍可登录本账号",
+        "access_token": new_token,
+        "token_type": "bearer",
+        "membership": profile,
+    })
 
 
 @app.post("/api/v1/member/bind-email")

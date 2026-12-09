@@ -952,6 +952,7 @@ def register_with_auth_code(username: str, password: str, code: str) -> dict:
 
 
 def login_with_auth_code(code: str) -> dict:
+    """授权码登录：已激活进账号；首开码自动建户（用户名/初始密码=码）。"""
     code = (code or "").strip()
     if len(code) < 8:
         raise ValueError("授权码格式不正确")
@@ -978,7 +979,27 @@ def login_with_auth_code(code: str) -> dict:
             raise ValueError("账号数据异常，请联系管理员")
         return profile
     _validate_auth_code_row(row)
-    raise ValueError("授权码尚未开通，请购买会员完成首次开通")
+    note = (row["note"] or "") if row else ""
+    if "续费" in note or "[renew]" in note.lower():
+        raise ValueError("这是续费码，请先用账号密码登录，再在会员中心续费")
+    username = code
+    try:
+        profile = register_with_auth_code(username, code, code)
+        if isinstance(profile, dict):
+            profile = dict(profile)
+            profile["provisioned_now"] = True
+            profile["credential_hint"] = (
+                "已自动开通账号：初始用户名与密码均为本授权码，请尽快到会员中心修改"
+            )
+        return profile
+    except ValueError as e:
+        msg = str(e)
+        if "用户名已存在" in msg:
+            raise ValueError(
+                "该授权码对应账号已存在，请用「账号密码」登录"
+                "（默认用户名/密码均为授权码），或到会员中心改密后再登"
+            ) from e
+        raise
 
 
 def change_password(user_id: int, new_password: str, current_password: str | None = None) -> None:
@@ -1001,6 +1022,41 @@ def change_password(user_id: int, new_password: str, current_password: str | Non
     )
     conn.commit()
     conn.close()
+
+
+def change_username(user_id: int, new_username: str, current_password: str) -> str:
+    """会员自助改用户名（须验证当前密码；授权码登录能力不变）。"""
+    username = (new_username or "").strip()
+    if len(username) < 3:
+        raise ValueError("用户名至少 3 个字符")
+    if len(username) > 64:
+        raise ValueError("用户名过长")
+    if any(ch.isspace() for ch in username):
+        raise ValueError("用户名不能包含空格")
+    if not (current_password or "").strip():
+        raise ValueError("修改用户名需要验证当前密码")
+    conn = _conn()
+    c = conn.cursor()
+    c.execute("SELECT username, password_hash FROM users WHERE id=?", (user_id,))
+    row = c.fetchone()
+    if not row:
+        conn.close()
+        raise ValueError("用户不存在")
+    if not _verify_password(current_password, row["password_hash"]):
+        conn.close()
+        raise ValueError("当前密码不正确")
+    old = (row["username"] or "").strip()
+    if username == old:
+        conn.close()
+        return old
+    c.execute("SELECT id FROM users WHERE username=? AND id<>?", (username, user_id))
+    if c.fetchone():
+        conn.close()
+        raise ValueError("用户名已被占用，请换一个")
+    c.execute("UPDATE users SET username=? WHERE id=?", (username, user_id))
+    conn.commit()
+    conn.close()
+    return username
 
 
 def renew_with_auth_code(user_id: int, code: str) -> dict:
