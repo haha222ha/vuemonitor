@@ -19,6 +19,8 @@ var MemberReader = (function () {
 
   var getToken = function () {
     if (window.MemberCore && window.MemberCore.getToken) return window.MemberCore.getToken();
+    if (window.__xhs_bearer) return window.__xhs_bearer;
+    // 预览 iframe 已改走 Cookie；此处仅兼容旧残留
     try { return localStorage.getItem('xhs_member_token') || ''; } catch (e) { return ''; }
   };
 
