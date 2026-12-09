@@ -9,21 +9,23 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from cloud_deploy.cloud_api import database as db
-from cloud_deploy.cloud_api.auth import current_member, issue_member_token
+from cloud_deploy.cloud_api.auth import (
+    clear_auth_fails,
+    client_ip,
+    current_member,
+    issue_member_token,
+    rate_limit_auth,
+    record_auth_fail,
+)
 from cloud_deploy.cloud_api.config import get_settings
 
 router = APIRouter(prefix="/api/v1/portal/admin", tags=["portal-admin"])
-
-_login_attempts: dict[str, list[float]] = {}
-_MAX_ATTEMPTS = 5
-_LOCKOUT_SECONDS = 900
 
 DEFAULT_OPS_STACK: list[dict] = [
     {
@@ -161,30 +163,6 @@ class ContactBody(BaseModel):
     contact_text: str = ""
 
 
-def _client_ip(request: Request) -> str:
-    forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    if forwarded:
-        return forwarded
-    if request.client:
-        return request.client.host or "unknown"
-    return "unknown"
-
-
-def _rate_limit_login(ip: str) -> None:
-    now = time.time()
-    attempts = [t for t in _login_attempts.get(ip, []) if now - t < _LOCKOUT_SECONDS]
-    if len(attempts) >= _MAX_ATTEMPTS:
-        raise HTTPException(status_code=403, detail=f"登录尝试过多，请{_LOCKOUT_SECONDS}秒后重试")
-    _login_attempts[ip] = attempts
-
-
-def _record_login_fail(ip: str) -> None:
-    now = time.time()
-    attempts = [t for t in _login_attempts.get(ip, []) if now - t < _LOCKOUT_SECONDS]
-    attempts.append(now)
-    _login_attempts[ip] = attempts
-
-
 def _is_admin_user(user: dict) -> bool:
     s = get_settings()
     plan = (user.get("plan_code") or "").strip().lower()
@@ -259,13 +237,13 @@ def _sku_meta(product: str, sku: str) -> dict:
 
 @router.post("/login")
 def portal_login(body: PortalLoginRequest, request: Request):
-    ip = _client_ip(request)
-    _rate_limit_login(ip)
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="portal-admin-login")
     username = body.username.strip()
     auth_fn = getattr(db, "authenticate_user", None) or db.authenticate
     auth_user = auth_fn(username, body.password)
     if not auth_user:
-        _record_login_fail(ip)
+        record_auth_fail(ip, bucket="portal-admin-login")
         raise HTTPException(status_code=403, detail="管理员账号或密码错误")
 
     profile = db.get_member_profile(auth_user["id"]) or {}
@@ -275,10 +253,10 @@ def portal_login(body: PortalLoginRequest, request: Request):
         "plan_code": profile.get("plan_code") or auth_user.get("plan_code") or "",
     }
     if not _is_admin_user(user):
-        _record_login_fail(ip)
+        record_auth_fail(ip, bucket="portal-admin-login")
         raise HTTPException(status_code=403, detail="需要管理员账号")
 
-    _login_attempts.pop(ip, None)
+    clear_auth_fails(ip, bucket="portal-admin-login")
     device_id = (body.device_id or "web:admin-portal").strip()
     device_label = (body.device_label or "admin-portal").strip()
     token = issue_member_token(user["id"], user["username"], device_id, device_label)

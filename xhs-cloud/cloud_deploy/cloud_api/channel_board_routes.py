@@ -102,16 +102,29 @@ class UploadSessionInitBody(BaseModel):
 
 
 def _password() -> str:
+    """运维一门口令：必须显式配置；禁止源码默认口令。"""
     return (
         os.environ.get("XHS_CHANNEL_BOARD_PASSWORD")
         or os.environ.get("XHS_PRIVATE_BOARD_PASSWORD")
         or os.environ.get("XHS_PSYCHE_BOARD_PASSWORD")
-        or "channel2026"
+        or ""
     ).strip()
+
+
+def _ops_gate_enabled() -> bool:
+    """一门页是否展示运维密码入口。默认：仅当已配置口令且未显式关闭。"""
+    flag = (os.environ.get("XHS_CHANNEL_OPS_GATE") or "").strip().lower()
+    if flag in ("0", "false", "off", "no"):
+        return False
+    if flag in ("1", "true", "yes", "on"):
+        return bool(_password())
+    return bool(_password())
 
 
 def _token(password: str = "") -> str:
     raw = (password or _password()).strip()
+    if not raw:
+        return ""
     return hashlib.sha256(f"xhs-channel-board|{raw}".encode("utf-8")).hexdigest()
 
 
@@ -145,12 +158,15 @@ def _trailing_slash_redirect(request: Request, prefix: str, leaf: str) -> Redire
 
 
 def _ops_cookie_ok(request: Request) -> bool:
-    """运维一门一密（兼容旧 cookie）。"""
+    """运维一门一密（未配置口令时一律拒绝）。"""
+    expect = _token()
+    if not expect:
+        return False
     got = request.cookies.get("channel_board_auth") or ""
     if not got:
         return False
     try:
-        return hmac.compare_digest(got, _token())
+        return hmac.compare_digest(got, expect)
     except Exception:
         return False
 
@@ -163,7 +179,7 @@ def _gate_response(request: Request, prefix: str) -> HTMLResponse:
         resp.delete_cookie("xhs_member_session", path="/", samesite="lax", secure=True)
     ops = (request.cookies.get("channel_board_auth") or "").strip()
     if ops and not _ops_cookie_ok(request):
-        resp.delete_cookie("channel_board_auth", path="/", samesite="lax")
+        resp.delete_cookie("channel_board_auth", path="/", samesite="lax", secure=True)
     return resp
 
 
@@ -625,14 +641,7 @@ summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
   <button class="btn" type="button" id="btnCode" onclick="doCode()">授权码进入</button>
 </div>
 <p class="hint">没有账号？可先到 <a href="/member" target="_blank" rel="noopener">会员中心</a> 开通；客服发的授权码也可直接在此登录。</p>
-<details>
-  <summary>运维密码（本机内部兜底）</summary>
-  <form method="post" action="__PREFIX__/login" target="_top" style="margin-top:12px">
-    <label for="opsPassword">访问密码</label>
-    <input id="opsPassword" name="password" type="password" placeholder="运维一门一密" autocomplete="off"/>
-    <button class="btn" type="submit">密码进入</button>
-  </form>
-</details>
+__OPS_GATE__
 </div>
 <script>
 (function(){
@@ -719,7 +728,17 @@ summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
 })();
 </script>
 </body></html>"""
-    return html.replace("__PREFIX__", p)
+    ops_block = ""
+    if _ops_gate_enabled():
+        ops_block = """<details>
+  <summary>运维密码（本机内部兜底）</summary>
+  <form method="post" action="__PREFIX__/login" target="_top" style="margin-top:12px">
+    <label for="opsPassword">访问密码</label>
+    <input id="opsPassword" name="password" type="password" placeholder="运维一门一密" autocomplete="off"/>
+    <button class="btn" type="submit">密码进入</button>
+  </form>
+</details>""".replace("__PREFIX__", p)
+    return html.replace("__PREFIX__", p).replace("__OPS_GATE__", ops_block)
 
 
 def _sessions_root() -> str:
@@ -823,8 +842,13 @@ def _ingest_channel_board_zip(zip_path: str) -> dict[str, Any]:
     try:
         extract_root = os.path.join(tmp_dir, "extract")
         os.makedirs(extract_root, exist_ok=True)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(extract_root)
+        from cloud_deploy.cloud_api.zip_safe import safe_extractall
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                safe_extractall(zf, extract_root)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
 
         report_dir = ""
         for root, _dirs, files in os.walk(extract_root):
@@ -1148,8 +1172,13 @@ async def sync_channel_workbench_upload(
 
         extract_root = os.path.join(tmp_dir, "extract")
         os.makedirs(extract_root, exist_ok=True)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(extract_root)
+        from cloud_deploy.cloud_api.zip_safe import safe_extractall
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                safe_extractall(zf, extract_root)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
 
         report_dir = ""
         for root, dirs, files in os.walk(extract_root):
@@ -1212,8 +1241,13 @@ def _ingest_cycle_report_zip(zip_path: str) -> dict[str, Any]:
     try:
         extract_root = os.path.join(tmp_dir, "extract")
         os.makedirs(extract_root, exist_ok=True)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(extract_root)
+        from cloud_deploy.cloud_api.zip_safe import safe_extractall
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                safe_extractall(zf, extract_root)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
 
         report_dir = ""
         for root, _dirs, files in os.walk(extract_root):
@@ -1432,7 +1466,31 @@ def channel_hub(request: Request):
 @router.post("/login")
 @router.post("/channel/login")
 async def channel_login(request: Request):
+    from cloud_deploy.cloud_api.auth import (
+        clear_auth_fails,
+        client_ip,
+        rate_limit_auth,
+        record_auth_fail,
+    )
+
     p = _ui_prefix(request)
+    expect = _token()
+    if not expect:
+        return HTMLResponse(
+            "<h3 style='font-family:sans-serif;color:#b12e3c'>运维一门未配置</h3>"
+            "<p style='font-family:sans-serif;color:#3d4f63'>请在服务器设置 XHS_CHANNEL_BOARD_PASSWORD</p>"
+            f"<a href='{p}/'>返回</a>",
+            status_code=503,
+        )
+    ip = client_ip(request)
+    try:
+        rate_limit_auth(ip, bucket="channel-ops")
+    except HTTPException as e:
+        return HTMLResponse(
+            f"<h3 style='font-family:sans-serif;color:#b12e3c'>{e.detail}</h3>"
+            f"<a href='{p}/'>返回</a>",
+            status_code=int(e.status_code or 429),
+        )
     ctype = (request.headers.get("content-type") or "").lower()
     password = ""
     if "application/json" in ctype:
@@ -1445,19 +1503,24 @@ async def channel_login(request: Request):
         form = await request.form()
         password = str(form.get("password") or "")
 
-    if not hmac.compare_digest(_token(password), _token()):
+    got = _token(password)
+    if not got or not hmac.compare_digest(got, expect):
+        record_auth_fail(ip, bucket="channel-ops")
         return HTMLResponse(
             "<h3 style='font-family:sans-serif;color:#b12e3c'>密码错误</h3>"
             f"<a href='{p}/'>返回</a>",
             status_code=401,
         )
+    clear_auth_fails(ip, bucket="channel-ops")
     resp = RedirectResponse(url=f"{p}/hub/", status_code=302)
     resp.set_cookie(
         key="channel_board_auth",
-        value=_token(),
+        value=expect,
         httponly=True,
+        secure=True,
         samesite="lax",
         max_age=86400 * 14,
+        path="/",
     )
     return resp
 

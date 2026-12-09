@@ -65,8 +65,13 @@ async def sync_takeon_board_upload(
 
         extract_root = os.path.join(tmp_dir, "extract")
         os.makedirs(extract_root, exist_ok=True)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(extract_root)
+        from cloud_deploy.cloud_api.zip_safe import safe_extractall
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                safe_extractall(zf, extract_root)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
 
         report_dir = ""
         for root, _dirs, files in os.walk(extract_root):

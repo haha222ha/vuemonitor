@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import time
 from typing import Any
 
@@ -17,6 +18,49 @@ from cloud_deploy.cloud_api import database as db
 
 security = HTTPBearer(auto_error=False)
 MEMBER_COOKIE = "xhs_member_session"
+
+# 登录防爆破（内存；多 worker 各自计数，仍显著抬高成本）
+_login_attempts: dict[str, list[float]] = {}
+_AUTH_MAX_ATTEMPTS = 5
+_AUTH_LOCKOUT_SECONDS = 900
+
+
+def client_ip(request: Request) -> str:
+    """优先直连 peer；仅当显式信任反代时才读 X-Forwarded-For。"""
+    trust = (os.environ.get("XHS_TRUST_X_FORWARDED_FOR") or "").strip().lower()
+    if trust in ("1", "true", "yes", "on"):
+        forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    if request.client:
+        return request.client.host or "unknown"
+    return "unknown"
+
+
+def rate_limit_auth(ip: str, *, bucket: str = "login") -> None:
+    """超过窗口内失败次数则拒绝（先检查再认证）。"""
+    now = time.time()
+    key = f"{bucket}:{(ip or 'unknown').strip() or 'unknown'}"
+    attempts = [t for t in _login_attempts.get(key, []) if now - t < _AUTH_LOCKOUT_SECONDS]
+    _login_attempts[key] = attempts
+    if len(attempts) >= _AUTH_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"登录尝试过多，请{_AUTH_LOCKOUT_SECONDS}秒后重试",
+        )
+
+
+def record_auth_fail(ip: str, *, bucket: str = "login") -> None:
+    now = time.time()
+    key = f"{bucket}:{(ip or 'unknown').strip() or 'unknown'}"
+    attempts = [t for t in _login_attempts.get(key, []) if now - t < _AUTH_LOCKOUT_SECONDS]
+    attempts.append(now)
+    _login_attempts[key] = attempts
+
+
+def clear_auth_fails(ip: str, *, bucket: str = "login") -> None:
+    key = f"{bucket}:{(ip or 'unknown').strip() or 'unknown'}"
+    _login_attempts.pop(key, None)
 
 
 def _b64url(data: bytes) -> str:
@@ -56,8 +100,14 @@ def decode_token(token: str) -> dict[str, Any]:
     return _decode_token_payload(token, allow_expired=False)
 
 
-def decode_token_graceful(token: str, grace_seconds: int = 7 * 86400) -> dict[str, Any]:
-    """允许 JWT 过期后在 grace 窗口内刷新。"""
+def decode_token_graceful(token: str, grace_seconds: int | None = None) -> dict[str, Any]:
+    """允许 JWT 过期后在短宽限内刷新（默认 2 小时，可用 XHS_JWT_REFRESH_GRACE_SEC 覆盖）。"""
+    if grace_seconds is None:
+        try:
+            grace_seconds = int(os.environ.get("XHS_JWT_REFRESH_GRACE_SEC") or 7200)
+        except ValueError:
+            grace_seconds = 7200
+        grace_seconds = max(60, min(grace_seconds, 86400))
     return _decode_token_payload(token, allow_expired=True, grace_seconds=grace_seconds)
 
 
@@ -98,22 +148,13 @@ def verify_sync_key(x_sync_key: str | None = Header(default=None, alias="X-Sync-
         raise HTTPException(status_code=401, detail="Sync Key 无效")
 
 
-def _client_ip(request: Request) -> str:
-    forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    if forwarded:
-        return forwarded
-    if request.client:
-        return request.client.host or ""
-    return ""
-
-
 def verify_agent_access(
     request: Request,
     x_agent_key: str | None = Header(default=None, alias="X-Agent-Key"),
 ) -> None:
-    """本地采集 Agent 专用鉴权（与会员 Sync Key 分离，可配 IP 白名单）。"""
+    """本地采集 Agent 专用鉴权（禁止回落 Sync Key，可配 IP 白名单）。"""
     s = get_settings()
-    expected = (s.xhs_local_agent_key or s.xhs_cloud_sync_key or "").strip()
+    expected = (s.xhs_local_agent_key or "").strip()
     if not expected:
         raise HTTPException(status_code=503, detail="未配置 XHS_LOCAL_AGENT_KEY")
     if not x_agent_key or not hmac.compare_digest(x_agent_key, expected):
@@ -121,7 +162,8 @@ def verify_agent_access(
     allowlist = (s.xhs_agent_ip_allowlist or "").strip()
     if not allowlist:
         return
-    ip = _client_ip(request)
+    # Agent 白名单场景下需要真实客户端 IP：显式信任反代时才用 XFF
+    ip = client_ip(request)
     allowed = {x.strip() for x in allowlist.split(",") if x.strip()}
     if ip not in allowed:
         raise HTTPException(status_code=403, detail="IP 未授权")
@@ -325,8 +367,34 @@ def change_member_password(
     user_id: int,
     new_password: str,
     current_password: str | None = None,
-) -> None:
+    *,
+    device_id: str = "",
+    device_label: str = "",
+    rotate_session: bool = True,
+) -> str | None:
+    """改密；默认抬升会话版本挤掉其它端。若提供 device_id 则签发新 JWT 给当前端。"""
     try:
         db.change_password(user_id, new_password, current_password=current_password)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    if not rotate_session:
+        return None
+    profile = db.get_member_profile(user_id) or {}
+    username = (profile.get("username") or "").strip()
+    if not username:
+        raise HTTPException(status_code=400, detail="用户名缺失，无法轮换会话")
+    did = (device_id or "").strip()
+    if not did:
+        # 无设备信息：仍抬升双槽，迫使全端重登
+        try:
+            db.bind_member_session(
+                user_id,
+                "web:PASSWORD-CHANGE",
+                device_label or "password-change",
+                force_rotate=True,
+                exclusive=True,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return None
+    return issue_member_token(user_id, username, did, device_label or "password-change")

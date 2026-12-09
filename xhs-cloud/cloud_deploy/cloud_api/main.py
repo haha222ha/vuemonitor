@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -24,19 +26,24 @@ from pydantic import BaseModel, Field
 from cloud_deploy.cloud_api import database as db
 from cloud_deploy.cloud_api.auth import (
     change_member_password,
+    clear_auth_fails,
+    clear_member_cookie_response,
+    client_ip,
     current_member,
     current_user,
+    decode_token,
     issue_member_token,
     login_member,
     login_member_by_code,
-    clear_member_cookie_response,
     member_auth_response,
+    optional_user,
+    rate_limit_auth,
+    record_auth_fail,
     refresh_member_token,
     resolve_member_token,
     security,
     verify_agent_access,
     verify_sync_key,
-    optional_user,
 )
 from cloud_deploy.cloud_api.config import get_settings
 from cloud_deploy.cloud_api import payment_service as pay
@@ -393,17 +400,29 @@ def health():
 
 
 @app.post("/api/v1/auth/login")
-def login(body: LoginBody):
-    return member_auth_response(
-        login_member(body.username, body.password, body.device_id, body.device_label)
-    )
+def login(body: LoginBody, request: Request):
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="member-login")
+    try:
+        payload = login_member(body.username, body.password, body.device_id, body.device_label)
+    except HTTPException:
+        record_auth_fail(ip, bucket="member-login")
+        raise
+    clear_auth_fails(ip, bucket="member-login")
+    return member_auth_response(payload)
 
 
 @app.post("/api/v1/auth/login-code")
-def login_with_code(body: LoginCodeBody):
-    return member_auth_response(
-        login_member_by_code(body.auth_code, body.device_id, body.device_label)
-    )
+def login_with_code(body: LoginCodeBody, request: Request):
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="member-login-code")
+    try:
+        payload = login_member_by_code(body.auth_code, body.device_id, body.device_label)
+    except HTTPException:
+        record_auth_fail(ip, bucket="member-login-code")
+        raise
+    clear_auth_fails(ip, bucket="member-login-code")
+    return member_auth_response(payload)
 
 
 @app.get("/api/v1/auth/password-reset-available")
@@ -444,19 +463,26 @@ def reset_password(body: ResetPasswordBody):
 
 
 @app.post("/api/v1/auth/register")
-def register(body: RegisterBody):
+def register(body: RegisterBody, request: Request):
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="member-register")
     try:
         profile = db.register_with_auth_code(body.username, body.password, body.auth_code)
     except ValueError as e:
+        record_auth_fail(ip, bucket="member-register")
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
+        record_auth_fail(ip, bucket="member-register")
         raise HTTPException(status_code=500, detail=f"开通失败: {e}") from e
     try:
         token = issue_member_token(profile["id"], profile["username"], body.device_id, body.device_label)
     except HTTPException:
+        record_auth_fail(ip, bucket="member-register")
         raise
     except Exception as e:
+        record_auth_fail(ip, bucket="member-register")
         raise HTTPException(status_code=500, detail=f"登录令牌生成失败: {e}") from e
+    clear_auth_fails(ip, bucket="member-register")
     return member_auth_response({
         "access_token": token,
         "token_type": "bearer",
@@ -637,10 +663,37 @@ def member_broadcast_ack(body: BroadcastAckBody, user: dict = Depends(current_us
 
 
 @app.post("/api/v1/member/change-password")
-def member_change_password(body: ChangePasswordBody, user: dict = Depends(current_user)):
+def member_change_password(
+    body: ChangePasswordBody,
+    request: Request,
+    user: dict = Depends(current_user),
+    cred: HTTPAuthorizationCredentials | None = Depends(security),
+):
     current = body.current_password.strip() or None
-    change_member_password(user["id"], body.new_password, current_password=current)
-    return {"message": "密码已更新，下次可使用新密码登录"}
+    token = resolve_member_token(cred, request)
+    device_id = ""
+    try:
+        if token:
+            device_id = str(decode_token(token).get("did") or "").strip()
+    except HTTPException:
+        device_id = ""
+    new_token = change_member_password(
+        user["id"],
+        body.new_password,
+        current_password=current,
+        device_id=device_id,
+        device_label="password-change",
+        rotate_session=True,
+    )
+    if new_token:
+        profile = db.get_member_profile(user["id"]) or {"id": user["id"], "username": user["username"]}
+        return member_auth_response({
+            "message": "密码已更新，其它端已下线",
+            "access_token": new_token,
+            "token_type": "bearer",
+            "membership": profile,
+        })
+    return {"message": "密码已更新，请重新登录"}
 
 
 @app.post("/api/v1/member/bind-email")
@@ -1610,8 +1663,13 @@ async def sync_psyche_board_upload(
 
         extract_root = os.path.join(tmp_dir, "extract")
         os.makedirs(extract_root, exist_ok=True)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(extract_root)
+        from cloud_deploy.cloud_api.zip_safe import safe_extractall
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                safe_extractall(zf, extract_root)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
 
         report_dir = ""
         for root, _dirs, files in os.walk(extract_root):
@@ -1681,19 +1739,27 @@ async def sync_psyche_board_upload(
 # ---------- 闲鱼选品云端人工审核（本地 OCR 通过后推送） ----------
 
 def _listing_review_password() -> str:
-    return (
-        os.environ.get("XHS_LISTING_REVIEW_PASSWORD")
-        or os.environ.get("XHS_PSYCHE_BOARD_PASSWORD")
-        or get_settings().xhs_cloud_admin_pass
-        or ""
-    )
+    """审核台口令：仅认独立环境变量，禁止回落 admin / psyche 口令。"""
+    return (os.environ.get("XHS_LISTING_REVIEW_PASSWORD") or "").strip()
+
+
+def _listing_cookie_token(password: str = "") -> str:
+    raw = (password or _listing_review_password()).strip()
+    if not raw:
+        return ""
+    pepper = (get_settings().xhs_cloud_jwt_secret or "listing").strip()
+    return hashlib.sha256(f"xhs-listing-review|{pepper}|{raw}".encode("utf-8")).hexdigest()
 
 
 def _listing_cookie_ok(request: Request) -> bool:
     pw = _listing_review_password()
     if not pw:
         return False
-    return request.cookies.get("xhs_listing_review") == pw
+    got = (request.cookies.get("xhs_listing_review") or "").strip()
+    if not got:
+        return False
+    expect = _listing_cookie_token(pw)
+    return bool(expect) and hmac.compare_digest(got, expect)
 
 
 @app.post("/api/v1/sync/listing-review-upload")
@@ -1719,8 +1785,13 @@ async def sync_listing_review_upload(
             shutil.copyfileobj(file.file, out)
         extract_root = os.path.join(tmp_dir, "extract")
         os.makedirs(extract_root, exist_ok=True)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(extract_root)
+        from cloud_deploy.cloud_api.zip_safe import safe_extractall
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                safe_extractall(zf, extract_root)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
 
         slice_path = ""
         for root, _dirs, files in os.walk(extract_root):
@@ -2443,13 +2514,34 @@ input,button{{font-size:16px;padding:8px 12px;width:100%;box-sizing:border-box;m
 async def listing_review_login(request: Request):
     from fastapi.responses import RedirectResponse
 
+    ip = client_ip(request)
+    try:
+        rate_limit_auth(ip, bucket="listing-login")
+    except HTTPException:
+        return RedirectResponse(url="/listing-review/?e=1", status_code=302)
     form = await request.form()
     pw = str(form.get("password") or "")
-    expect = _listing_review_password()
-    if not expect or pw != expect:
+    expect_pw = _listing_review_password()
+    if not expect_pw:
+        return HTMLResponse(
+            "<h3>审核台未配置 XHS_LISTING_REVIEW_PASSWORD</h3>",
+            status_code=503,
+        )
+    if not pw or not hmac.compare_digest(pw, expect_pw):
+        record_auth_fail(ip, bucket="listing-login")
         return RedirectResponse(url="/listing-review/?e=1", status_code=302)
+    clear_auth_fails(ip, bucket="listing-login")
+    token = _listing_cookie_token(expect_pw)
     resp = RedirectResponse(url="/listing-review/app/", status_code=302)
-    resp.set_cookie("xhs_listing_review", expect, httponly=True, max_age=7 * 86400)
+    resp.set_cookie(
+        "xhs_listing_review",
+        token,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=7 * 86400,
+        path="/",
+    )
     return resp
 
 
