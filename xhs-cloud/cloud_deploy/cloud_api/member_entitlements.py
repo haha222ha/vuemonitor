@@ -11,7 +11,7 @@ from cloud_deploy.cloud_api.entitlements_v2 import merge_entitlements, portal_ro
 from cloud_deploy.cloud_api.legacy_gate import insight_enabled, legacy_zip_enabled
 
 LEGACY_ZIP_DENIED = "当前套餐不含 Legacy 数据包下载，请开通 AI 选品情报或联系客服"
-LEGACY_ZIP_OFFLINE_DETAIL = "表格数据包已下线，请使用 AI 选品分析中心阅读最新报告"
+LEGACY_ZIP_OFFLINE_DETAIL = "整包 zip 已下线（防止底账被带走），请在会员中心在线阅读 / 使用 AI 选品分析"
 LEGACY_ZIP_MIGRATION_URL = "/member#today"
 
 
@@ -20,24 +20,21 @@ def legacy_zip_globally_disabled() -> bool:
 
 
 def assert_legacy_zip_allowed(user_id: int, archive_type: str = "member_daily_zip") -> dict:
-    """ProductAnalyzer / 会员 zip 下载门控。
+    """会员 / ProductAnalyzer zip 下载门控。
 
-    - member_custom_zip（周期全量数据包等）：不受 XHS_LEGACY_ZIP_DISABLED 全局下线影响，
-      仍需有效会员；体验码若限制 archive_types 则继续尊重。
-    - 日/周/月：全局下线时 410；否则按套餐 legacy_zip_enabled。
+    产品口径：选品站把会员留在平台在线看，默认禁止整包 zip 带走底账。
+    - XHS_LEGACY_ZIP_DISABLED 默认 1：日/周/月/定制包下载一律 410
+    - 仅当显式设为 0 时，再按套餐 legacy_zip_enabled 放行
     """
     profile = db.get_member_profile(user_id)
     if not profile:
         raise HTTPException(status_code=404, detail="用户不存在")
     if not profile.get("is_active"):
-        raise HTTPException(status_code=402, detail="会员已过期，请续费后下载数据包")
+        raise HTTPException(status_code=402, detail="会员已过期，请续费后使用在线报告")
 
     at = (archive_type or "member_daily_zip").strip()
     enriched = enrich_member_profile(profile, user_id) or {}
     ent = enriched.get("entitlements") or resolve_entitlements(user_id, profile)
-
-    if at == "member_custom_zip":
-        return ent
 
     if legacy_zip_globally_disabled():
         raise HTTPException(

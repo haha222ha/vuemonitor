@@ -532,10 +532,10 @@ th.check-col,td.check-col{width:42px;text-align:center;padding-left:8px;padding-
     </div>
     <div class="app-panel" id="panelDatapacks">
       <div class="card" style="margin:0 0 14px">
-        <div class="section-title">选品数据包（在线看 · 下载 · ProductAnalyzer）</div>
+        <div class="section-title">选品报告中心（仅在线阅读）</div>
         <p style="margin:0 0 10px;color:var(--text2);font-size:13px;line-height:1.55">
-          多用户会员库：网页可<strong>在线预览</strong>整包，也可<strong>下载 zip</strong>。
-          ProductAnalyzer 登录同一账号后，在「云端报告库」同步同套包到本地打开。
+          报告请在网页<strong>在线阅读</strong>；整包 zip 下载已下线，避免底账被带走。
+          日常请用左侧「今日 / 报告」里的 AI 选品分析；需要客户端时请到账户区下载 ProductAnalyzer。
         </p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
           <button type="button" class="btn btn-ghost btn-sm" data-pack-kind="custom" onclick="loadDataPacks('custom')">定制 / 周期</button>
@@ -973,15 +973,11 @@ async function loadDataPacks(kind) {
       var rows = it.row_count != null ? (' · ' + Number(it.row_count).toLocaleString() + ' 条') : '';
       var preview = '/member/preview?date=' + encodeURIComponent(date)
         + '&archive_type=' + encodeURIComponent(at);
-      /* 同源下载靠 HttpOnly Cookie，勿把 JWT 拼进 URL（会进日志/Referer） */
-      var dl = '/api/v1/member/reports/' + encodeURIComponent(date)
-        + '/download?archive_type=' + encodeURIComponent(at);
       html += '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff">'
         + '<div><div style="font-weight:700">' + esc(label) + '</div>'
         + '<div style="font-size:12px;color:var(--text2);margin-top:4px">' + esc(date) + rows + ' · ' + esc(at) + '</div></div>'
         + '<div style="display:flex;gap:8px;flex-shrink:0">'
         + '<a class="btn btn-primary btn-sm" href="' + preview + '">在线看</a>'
-        + '<a class="btn btn-ghost btn-sm" href="' + dl + '">下载 zip</a>'
         + '</div></div>';
     });
     html += '</div>';
