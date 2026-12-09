@@ -779,6 +779,61 @@ def reopen_batch(batch_id: str, *, to_pending: bool = True) -> dict[str, Any]:
         }
 
 
+def drop_pending_batches(
+    *,
+    reason: str = "drop_pending",
+    keep_claimed: bool = True,
+) -> dict[str, Any]:
+    """丢掉尚未领取的 pending 批（默认保留 claimed，避免打断 Mac 正在采的那批）。
+
+    用于纠偏：误投 sold_stale/日刷批后，改回只投 missing_store。
+    """
+    dropped: list[dict[str, Any]] = []
+    kept_claimed = 0
+    goods_n = 0
+    with _lock:
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        for bid, row in list(batches.items()):
+            if not isinstance(row, dict):
+                continue
+            st = str(row.get("status") or "")
+            if st == "claimed" and keep_claimed:
+                kept_claimed += 1
+                continue
+            if st != "pending":
+                continue
+            n = int(row.get("n") or len(row.get("goods_ids") or []) or 0)
+            goods_n += n
+            dropped.append(
+                {
+                    "batch_id": str(bid),
+                    "n": n,
+                    "note": str(row.get("note") or "")[:120],
+                    "queue_mode": str(row.get("queue_mode") or ""),
+                }
+            )
+            row["status"] = "cancelled"
+            row["cancelled_at"] = _now()
+            row["cancel_reason"] = str(reason or "drop_pending")[:120]
+            # 释放 ID 体积：cancelled 不必再持有整表 goods_ids
+            row["goods_ids_dropped"] = n
+            row["goods_ids"] = []
+            batches[bid] = row
+        q["batches"] = batches
+        q["updated_at"] = _now()
+        _save_json(_queue_path(), q)
+    return {
+        "ok": True,
+        "dropped_n": len(dropped),
+        "goods_ids_n": goods_n,
+        "kept_claimed": int(kept_claimed),
+        "reason": str(reason or "")[:120],
+        "dropped": dropped[:40],
+        "updated_at": _now(),
+    }
+
+
 def list_results(*, status: str = "pending", limit: int = 50) -> dict[str, Any]:
     want = str(status or "pending").strip()
     with _lock:

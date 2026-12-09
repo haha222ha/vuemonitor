@@ -2080,6 +2080,11 @@ class WebBfReopenBody(BaseModel):
     to_pending: bool = True
 
 
+class WebBfDropPendingBody(BaseModel):
+    reason: str = "drop_pending"
+    keep_claimed: bool = True
+
+
 @app.get("/api/v1/sync/web-bf-status")
 @app.get("/api/v1/sync/web-bf-queue")
 def sync_web_bf_status(_: None = Depends(verify_sync_key)):
@@ -2165,6 +2170,19 @@ def sync_web_bf_reopen(body: WebBfReopenBody, _: None = Depends(verify_sync_key)
     from cloud_deploy.cloud_api import web_bf_store as wbf
 
     return wbf.reopen_batch(body.batch_id, to_pending=bool(body.to_pending))
+
+
+@app.post("/api/v1/sync/web-bf-drop-pending")
+def sync_web_bf_drop_pending(
+    body: WebBfDropPendingBody, _: None = Depends(verify_sync_key)
+):
+    """丢掉未领取的 pending 批（默认保留 claimed）。纠偏误投日刷批时用。"""
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.drop_pending_batches(
+        reason=str(body.reason or "drop_pending"),
+        keep_claimed=bool(body.keep_claimed),
+    )
 
 
 @app.post("/api/v1/sync/web-bf-result-upload")
