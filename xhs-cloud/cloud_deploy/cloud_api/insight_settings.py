@@ -40,30 +40,51 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
 
 
 def _encryption_secret() -> str:
-    return (
-        os.environ.get("XHS_SETTINGS_SECRET")
-        or os.environ.get("XHS_CLOUD_JWT_SECRET")
-        or os.environ.get("XHS_CLOUD_SYNC_KEY")
-        or "change-me"
-    )
+    """优先独立密钥；勿默认回落 Sync Key（万能钥匙面过大）。"""
+    for env in ("XHS_SETTINGS_SECRET", "XHS_CLOUD_JWT_SECRET"):
+        val = (os.environ.get(env) or "").strip()
+        if val and val != "change-me":
+            return val
+    # 本地/未配时的最后兜底（生产应设 XHS_SETTINGS_SECRET）
+    return (os.environ.get("XHS_CLOUD_SYNC_KEY") or "change-me").strip() or "change-me"
 
 
-def _encrypt(plain: str) -> str:
-    if not plain:
-        return ""
+def _fernet():
+    from cryptography.fernet import Fernet
+
+    dig = hashlib.sha256(_encryption_secret().encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(dig))
+
+
+def _encrypt_legacy_xor(plain: str) -> str:
     key = hashlib.sha256(_encryption_secret().encode()).digest()
     data = plain.encode("utf-8")
     out = bytes(b ^ key[i % len(key)] for i, b in enumerate(data))
     return base64.urlsafe_b64encode(out).decode("ascii")
 
 
-def _decrypt(blob: str) -> str:
-    if not blob:
-        return ""
+def _decrypt_legacy_xor(blob: str) -> str:
     key = hashlib.sha256(_encryption_secret().encode()).digest()
     raw = base64.urlsafe_b64decode(blob.encode("ascii"))
     out = bytes(b ^ key[i % len(key)] for i, b in enumerate(raw))
     return out.decode("utf-8")
+
+
+def _encrypt(plain: str) -> str:
+    if not plain:
+        return ""
+    token = _fernet().encrypt(plain.encode("utf-8")).decode("ascii")
+    return f"v1:{token}"
+
+
+def _decrypt(blob: str) -> str:
+    if not blob:
+        return ""
+    raw = str(blob).strip()
+    if raw.startswith("v1:"):
+        return _fernet().decrypt(raw[3:].encode("ascii")).decode("utf-8")
+    # 兼容旧 XOR 密文；下次 save 会写成 v1:
+    return _decrypt_legacy_xor(raw)
 
 
 def _mask_api_key(key: str) -> str:

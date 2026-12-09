@@ -15,8 +15,15 @@ from cloud_deploy.cloud_api import insight_settings as st  # noqa: E402
 def test_encrypt_roundtrip():
     os.environ["XHS_SETTINGS_SECRET"] = "test-secret-key"
     enc = st._encrypt("sk-test-key-12345")
-    assert enc
+    assert enc.startswith("v1:")
     assert st._decrypt(enc) == "sk-test-key-12345"
+
+
+def test_decrypt_legacy_xor():
+    os.environ["XHS_SETTINGS_SECRET"] = "test-secret-key"
+    legacy = st._encrypt_legacy_xor("sk-legacy-key")
+    assert not legacy.startswith("v1:")
+    assert st._decrypt(legacy) == "sk-legacy-key"
 
 
 def test_mask_api_key():

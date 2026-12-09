@@ -438,21 +438,32 @@ def password_reset_available():
 
 
 @app.post("/api/v1/auth/forgot-password")
-def forgot_password(body: ForgotPasswordBody):
+def forgot_password(body: ForgotPasswordBody, request: Request):
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="member-forgot-password")
     try:
-        return request_password_reset(body.email)
+        out = request_password_reset(body.email)
     except ValueError as e:
+        record_auth_fail(ip, bucket="member-forgot-password")
         raise HTTPException(status_code=400, detail=str(e)) from e
     except RuntimeError as e:
+        record_auth_fail(ip, bucket="member-forgot-password")
         raise HTTPException(status_code=503, detail=str(e)) from e
+    # 防刷邮箱：成功也计入窗口（枚举面仍由服务层统一文案）
+    record_auth_fail(ip, bucket="member-forgot-password")
+    return out
 
 
 @app.post("/api/v1/auth/reset-password")
-def reset_password(body: ResetPasswordBody):
+def reset_password(body: ResetPasswordBody, request: Request):
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="member-reset-password")
     try:
         result = reset_password_with_token(body.token, body.new_password)
     except ValueError as e:
+        record_auth_fail(ip, bucket="member-reset-password")
         raise HTTPException(status_code=400, detail=str(e)) from e
+    clear_auth_fails(ip, bucket="member-reset-password")
     username = result.get("username") or ""
     membership = result.get("membership") or {}
     token = issue_member_token(

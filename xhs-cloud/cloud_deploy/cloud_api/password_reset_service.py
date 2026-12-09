@@ -51,6 +51,11 @@ def reset_password_with_token(token: str, new_password: str) -> dict:
     if not user_id:
         raise ValueError("重置链接无效或已过期")
     db.change_password(user_id, new_password, current_password=None)
+    # 重置后踢掉旧会话，仅保留随后签发的新 JWT
+    try:
+        db.invalidate_all_member_sessions(user_id)
+    except Exception:
+        pass
     profile = db.get_member_profile(user_id) or {}
     return {
         "message": "密码已重置，请使用新密码登录",
