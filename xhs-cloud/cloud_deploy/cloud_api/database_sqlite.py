@@ -378,17 +378,27 @@ def verify_member_session(user_id: int, device_id: str, session_version: int) ->
 
 
 def _hash_password(password: str, salt: str | None = None) -> str:
-    salt = salt or secrets.token_hex(16)
-    digest = hashlib.sha256(f"{salt}:{password}".encode()).hexdigest()
-    return f"{salt}${digest}"
+    from cloud_deploy.cloud_api.password_crypto import hash_password
+
+    _ = salt
+    return hash_password(password)
 
 
 def _verify_password(password: str, stored: str) -> bool:
-    try:
-        salt, digest = stored.split("$", 1)
-    except ValueError:
-        return False
-    return _hash_password(password, salt).split("$", 1)[1] == digest
+    from cloud_deploy.cloud_api.password_crypto import verify_password
+
+    return verify_password(password, stored)
+
+
+def _maybe_rehash_password(c, user_id: int, password: str, stored: str) -> None:
+    from cloud_deploy.cloud_api.password_crypto import hash_password, needs_rehash
+
+    if not needs_rehash(stored):
+        return
+    c.execute(
+        "UPDATE users SET password_hash=? WHERE id=?",
+        (hash_password(password), user_id),
+    )
 
 
 def ensure_admin() -> None:
@@ -445,9 +455,12 @@ def authenticate_user(username: str, password: str) -> dict | None:
     c = conn.cursor()
     c.execute("SELECT id, username, password_hash FROM users WHERE username=?", (username,))
     u = c.fetchone()
-    conn.close()
     if not u or not _verify_password(password, u["password_hash"]):
+        conn.close()
         return None
+    _maybe_rehash_password(c, int(u["id"]), password, u["password_hash"])
+    conn.commit()
+    conn.close()
     return {"id": u["id"], "username": u["username"]}
 
 
@@ -459,16 +472,22 @@ def authenticate(username: str, password: str) -> dict | None:
     if not u or not _verify_password(password, u["password_hash"]):
         conn.close()
         return None
+    _maybe_rehash_password(c, int(u["id"]), password, u["password_hash"])
     c.execute(
         "SELECT status, expires_at FROM memberships WHERE user_id=? ORDER BY id DESC LIMIT 1",
         (u["id"],),
     )
     m = c.fetchone()
-    conn.close()
     if not m or m["status"] != "active":
+        conn.commit()
+        conn.close()
         return None
     if m["expires_at"] < datetime.now().strftime("%Y-%m-%d %H:%M:%S"):
+        conn.commit()
+        conn.close()
         return None
+    conn.commit()
+    conn.close()
     return {"id": u["id"], "username": u["username"], "expires_at": m["expires_at"]}
 
 

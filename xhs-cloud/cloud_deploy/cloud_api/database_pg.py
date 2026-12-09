@@ -442,6 +442,15 @@ def _migrate_legacy_columns(c) -> None:
     c.execute(
         "ALTER TABLE auth_codes ADD COLUMN IF NOT EXISTS code_hash VARCHAR(64)"
     )
+    # scrypt 串长于旧 salt$sha256；放宽以免截断
+    c.execute(
+        """
+        DO $$ BEGIN
+            ALTER TABLE users ALTER COLUMN password_hash TYPE VARCHAR(255);
+        EXCEPTION WHEN others THEN NULL;
+        END $$;
+        """
+    )
     # 新码更长（约 128bit）；旧 VARCHAR(32) 会截断
     c.execute(
         """
@@ -623,17 +632,28 @@ def _seed_default_rules(c) -> None:
 
 
 def _hash_password(password: str, salt: str | None = None) -> str:
-    salt = salt or secrets.token_hex(16)
-    digest = hashlib.sha256(f"{salt}:{password}".encode()).hexdigest()
-    return f"{salt}${digest}"
+    """新口令一律 scrypt；salt 参数保留仅为旧签名兼容，已忽略。"""
+    from cloud_deploy.cloud_api.password_crypto import hash_password
+
+    _ = salt
+    return hash_password(password)
 
 
 def _verify_password(password: str, stored: str) -> bool:
-    try:
-        salt, digest = stored.split("$", 1)
-    except ValueError:
-        return False
-    return _hash_password(password, salt).split("$", 1)[1] == digest
+    from cloud_deploy.cloud_api.password_crypto import verify_password
+
+    return verify_password(password, stored)
+
+
+def _maybe_rehash_password(c, user_id: int, password: str, stored: str) -> None:
+    from cloud_deploy.cloud_api.password_crypto import hash_password, needs_rehash
+
+    if not needs_rehash(stored):
+        return
+    c.execute(
+        "UPDATE users SET password_hash=%s WHERE id=%s",
+        (hash_password(password), user_id),
+    )
 
 
 def ensure_admin() -> None:
@@ -833,6 +853,8 @@ def authenticate_user(username: str, password: str) -> dict | None:
             u = c.fetchone()
             if not u or not _verify_password(password, u["password_hash"]):
                 return None
+            _maybe_rehash_password(c, int(u["id"]), password, u["password_hash"])
+            conn.commit()
             return {"id": u["id"], "username": u["username"]}
     finally:
         conn.close()
@@ -847,19 +869,23 @@ def authenticate(username: str, password: str) -> dict | None:
             u = c.fetchone()
             if not u or not _verify_password(password, u["password_hash"]):
                 return None
+            _maybe_rehash_password(c, int(u["id"]), password, u["password_hash"])
             c.execute(
                 "SELECT status, expires_at FROM memberships WHERE user_id=%s ORDER BY id DESC LIMIT 1",
                 (u["id"],),
             )
             m = c.fetchone()
             if not m or m["status"] != "active":
+                conn.commit()
                 return None
             c.execute(
                 "SELECT 1 FROM memberships WHERE user_id=%s AND expires_at > NOW()",
                 (u["id"],),
             )
             if not c.fetchone():
+                conn.commit()
                 return None
+            conn.commit()
             return {
                 "id": u["id"],
                 "username": u["username"],

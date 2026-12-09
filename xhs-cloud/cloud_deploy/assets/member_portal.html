@@ -973,9 +973,9 @@ async function loadDataPacks(kind) {
       var rows = it.row_count != null ? (' · ' + Number(it.row_count).toLocaleString() + ' 条') : '';
       var preview = '/member/preview?date=' + encodeURIComponent(date)
         + '&archive_type=' + encodeURIComponent(at);
+      /* 同源下载靠 HttpOnly Cookie，勿把 JWT 拼进 URL（会进日志/Referer） */
       var dl = '/api/v1/member/reports/' + encodeURIComponent(date)
-        + '/download?archive_type=' + encodeURIComponent(at)
-        + '&access_token=' + encodeURIComponent(localStorage.getItem('xhs_member_token') || '');
+        + '/download?archive_type=' + encodeURIComponent(at);
       html += '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff">'
         + '<div><div style="font-weight:700">' + esc(label) + '</div>'
         + '<div style="font-size:12px;color:var(--text2);margin-top:4px">' + esc(date) + rows + ' · ' + esc(at) + '</div></div>'
