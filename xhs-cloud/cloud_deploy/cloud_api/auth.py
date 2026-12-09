@@ -162,7 +162,7 @@ def verify_sync_key(
     request: Request,
     x_sync_key: str | None = Header(default=None, alias="X-Sync-Key"),
 ) -> None:
-    """管理/同步面鉴权；错误 Key 按 IP 限速，防撞库。"""
+    """数据同步面鉴权（/api/v1/sync/*）；错误 Key 按 IP 限速。"""
     ip = client_ip(request)
     rate_limit_auth(ip, bucket="sync-key")
     s = get_settings()
@@ -172,6 +172,50 @@ def verify_sync_key(
         record_auth_fail(ip, bucket="sync-key")
         raise HTTPException(status_code=401, detail="Sync Key 无效")
     clear_auth_fails(ip, bucket="sync-key")
+
+
+def verify_admin_key(
+    request: Request,
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+    x_sync_key: str | None = Header(default=None, alias="X-Sync-Key"),
+) -> None:
+    """管理面鉴权（/api/v1/admin/*）。
+
+    优先独立 `XHS_ADMIN_API_KEY`（请求头 `X-Admin-Key`，也可暂放在 `X-Sync-Key`）。
+    未配置 Admin Key 时回落 Sync Key（兼容旧脚本）。
+    设 `XHS_ADMIN_ALLOW_SYNC_FALLBACK=0` 且已配 Admin Key 时，禁止再用 Sync Key 调管理接口。
+    """
+    ip = client_ip(request)
+    rate_limit_auth(ip, bucket="admin-key")
+    s = get_settings()
+    admin_key = (s.xhs_admin_api_key or "").strip()
+    presented = (x_admin_key or "").strip() or (x_sync_key or "").strip()
+
+    if admin_key and not _is_weak_secret(admin_key):
+        if presented and hmac.compare_digest(presented, admin_key):
+            clear_auth_fails(ip, bucket="admin-key")
+            return
+        allow_sync = (os.environ.get("XHS_ADMIN_ALLOW_SYNC_FALLBACK") or "1").strip() != "0"
+        if (
+            allow_sync
+            and (x_sync_key or "").strip()
+            and not _is_weak_secret(s.xhs_cloud_sync_key)
+            and hmac.compare_digest((x_sync_key or "").strip(), s.xhs_cloud_sync_key)
+        ):
+            clear_auth_fails(ip, bucket="admin-key")
+            return
+        record_auth_fail(ip, bucket="admin-key")
+        raise HTTPException(status_code=401, detail="Admin Key 无效")
+
+    # 未单独配置 Admin Key → 与旧行为一致，用 Sync Key
+    if _is_weak_secret(s.xhs_cloud_sync_key):
+        raise HTTPException(status_code=503, detail="Admin/Sync Key 未配置或过弱，拒绝鉴权")
+    if not (x_sync_key or "").strip() or not hmac.compare_digest(
+        (x_sync_key or "").strip(), s.xhs_cloud_sync_key
+    ):
+        record_auth_fail(ip, bucket="admin-key")
+        raise HTTPException(status_code=401, detail="Sync Key 无效")
+    clear_auth_fails(ip, bucket="admin-key")
 
 
 def verify_agent_access(

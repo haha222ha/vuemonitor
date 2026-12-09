@@ -45,6 +45,7 @@ from cloud_deploy.cloud_api.auth import (
     resolve_member_token,
     security,
     verify_agent_access,
+    verify_admin_key,
     verify_sync_key,
 )
 from cloud_deploy.cloud_api.config import get_settings
@@ -118,6 +119,10 @@ def _startup():
             weak.append("XHS_CLOUD_ADMIN_PASS")
         if weak:
             print(f"[security] WARNING weak/default secrets: {', '.join(weak)}")
+        if not (s.xhs_admin_api_key or "").strip():
+            print("[security] INFO XHS_ADMIN_API_KEY unset; /api/v1/admin/* still accepts Sync Key (compat)")
+        elif _is_weak_secret(s.xhs_admin_api_key):
+            print("[security] WARNING XHS_ADMIN_API_KEY is weak; ignored — admin routes fall back to Sync Key")
     except Exception:
         pass
     try:
@@ -1140,7 +1145,7 @@ def public_advisor_demo_advice():
 
 
 @app.post("/api/v1/admin/auth-codes")
-def admin_generate_codes(body: GenerateCodesBody, _: None = Depends(verify_sync_key)):
+def admin_generate_codes(body: GenerateCodesBody, _: None = Depends(verify_admin_key)):
     codes = db.generate_auth_codes(
         count=body.count,
         plan_code=body.plan_code,
@@ -1158,7 +1163,7 @@ def admin_generate_codes(body: GenerateCodesBody, _: None = Depends(verify_sync_
 
 @app.get("/api/v1/admin/auth-codes")
 def admin_list_codes(
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
     limit: int = 100,
     status: str | None = None,
 ):
@@ -1170,7 +1175,7 @@ def admin_list_codes(
 
 
 @app.post("/api/v1/admin/auth-codes/{code}/revoke")
-def admin_revoke_code(code: str, _: None = Depends(verify_sync_key)):
+def admin_revoke_code(code: str, _: None = Depends(verify_admin_key)):
     try:
         return db.revoke_auth_code(code)
     except ValueError as e:
@@ -1185,7 +1190,7 @@ class AdminMemberTargetBody(BaseModel):
 
 
 @app.post("/api/v1/admin/members/kick-sessions")
-def admin_kick_member_sessions(body: AdminMemberTargetBody, _: None = Depends(verify_sync_key)):
+def admin_kick_member_sessions(body: AdminMemberTargetBody, _: None = Depends(verify_admin_key)):
     """运维：仅踢下线（不改会员资格）。"""
     try:
         return db.admin_kick_member_sessions(
@@ -1199,7 +1204,7 @@ def admin_kick_member_sessions(body: AdminMemberTargetBody, _: None = Depends(ve
 
 
 @app.post("/api/v1/admin/members/disable")
-def admin_disable_member(body: AdminMemberTargetBody, _: None = Depends(verify_sync_key)):
+def admin_disable_member(body: AdminMemberTargetBody, _: None = Depends(verify_admin_key)):
     """运维：停用在期会员 + 踢会话。"""
     try:
         return db.admin_disable_member(
@@ -1213,7 +1218,7 @@ def admin_disable_member(body: AdminMemberTargetBody, _: None = Depends(verify_s
 
 
 @app.get("/api/v1/admin/stats")
-def admin_stats(_: None = Depends(verify_sync_key)):
+def admin_stats(_: None = Depends(verify_admin_key)):
     try:
         stats = db.get_admin_stats()
         archives = db.list_archives()
@@ -1256,7 +1261,7 @@ def admin_stats(_: None = Depends(verify_sync_key)):
 def admin_list_member_feedback(
     limit: int = 100,
     status: str | None = None,
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
 ):
     try:
         items = db.list_member_feedback(limit=min(max(limit, 1), 500), status=status)
@@ -1269,7 +1274,7 @@ def admin_list_member_feedback(
 def admin_update_member_feedback(
     item_id: int,
     body: AdminFeedbackUpdateBody,
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
 ):
     try:
         ok = db.update_member_feedback(
@@ -1288,7 +1293,7 @@ def admin_update_member_feedback(
 def admin_list_member_keyword_requests(
     limit: int = 100,
     status: str | None = None,
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
 ):
     try:
         items = db.list_member_keyword_requests(limit=min(max(limit, 1), 500), status=status)
@@ -1301,7 +1306,7 @@ def admin_list_member_keyword_requests(
 def admin_update_member_keyword_request(
     item_id: int,
     body: AdminFeedbackUpdateBody,
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
 ):
     try:
         ok = db.update_member_keyword_request(
@@ -1327,7 +1332,7 @@ class InsightLlmConfigBody(BaseModel):
 
 
 @app.get("/api/v1/admin/insight-llm-config")
-def admin_get_insight_llm_config(_: None = Depends(verify_sync_key)):
+def admin_get_insight_llm_config(_: None = Depends(verify_admin_key)):
     if not os.environ.get("XHS_DATABASE_URL", "").startswith("postgres"):
         raise HTTPException(status_code=503, detail="需要 PostgreSQL")
     try:
@@ -1345,7 +1350,7 @@ def admin_get_insight_llm_config(_: None = Depends(verify_sync_key)):
 
 
 @app.put("/api/v1/admin/insight-llm-config")
-def admin_put_insight_llm_config(body: InsightLlmConfigBody, _: None = Depends(verify_sync_key)):
+def admin_put_insight_llm_config(body: InsightLlmConfigBody, _: None = Depends(verify_admin_key)):
     if not os.environ.get("XHS_DATABASE_URL", "").startswith("postgres"):
         raise HTTPException(status_code=503, detail="需要 PostgreSQL")
     try:
@@ -1364,7 +1369,7 @@ def admin_put_insight_llm_config(body: InsightLlmConfigBody, _: None = Depends(v
 
 
 @app.post("/api/v1/admin/insight-llm-config/test")
-def admin_test_insight_llm_config(_: None = Depends(verify_sync_key)):
+def admin_test_insight_llm_config(_: None = Depends(verify_admin_key)):
     if not os.environ.get("XHS_DATABASE_URL", "").startswith("postgres"):
         raise HTTPException(status_code=503, detail="需要 PostgreSQL")
     try:
@@ -1427,7 +1432,7 @@ def public_get_member_contact():
 
 
 @app.get("/api/v1/admin/member-contact")
-def admin_get_member_contact(_: None = Depends(verify_sync_key)):
+def admin_get_member_contact(_: None = Depends(verify_admin_key)):
     if not os.environ.get("XHS_DATABASE_URL", "").startswith("postgres"):
         raise HTTPException(status_code=503, detail="需要 PostgreSQL")
     try:
@@ -1445,7 +1450,7 @@ def admin_get_member_contact(_: None = Depends(verify_sync_key)):
 
 
 @app.put("/api/v1/admin/member-contact")
-def admin_put_member_contact(body: MemberContactBody, _: None = Depends(verify_sync_key)):
+def admin_put_member_contact(body: MemberContactBody, _: None = Depends(verify_admin_key)):
     if not os.environ.get("XHS_DATABASE_URL", "").startswith("postgres"):
         raise HTTPException(status_code=503, detail="需要 PostgreSQL")
     try:
@@ -1466,7 +1471,7 @@ def admin_put_member_contact(body: MemberContactBody, _: None = Depends(verify_s
 @app.post("/api/v1/admin/member-contact/upload")
 async def admin_upload_member_contact_qr(
     file: UploadFile = File(...),
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
 ):
     """Admin 后台上传微信二维码图片 → 保存到 assets/uploads/，返回可访问 URL。"""
     if not file.filename:
@@ -1509,7 +1514,7 @@ def admin_ab_test_metrics(
     ranking_key: str | None = None,
     mode: str | None = None,
     limit: int = 1000,
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
 ):
     """查询 A/B 测试指标（明细）。"""
     try:
@@ -1531,7 +1536,7 @@ def admin_ab_test_metrics(
 def admin_ab_test_aggregate(
     date_from: str | None = None,
     date_to: str | None = None,
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
 ):
     """A/B 测试聚合指标（按日 + 总计）。"""
     try:
@@ -1546,7 +1551,7 @@ def admin_ab_test_aggregate(
 
 
 @app.get("/api/v1/admin/ab-test/dates")
-def admin_ab_test_dates(_: None = Depends(verify_sync_key)):
+def admin_ab_test_dates(_: None = Depends(verify_admin_key)):
     """列出有 A/B 测试数据的日期（下拉选择用）。"""
     try:
         from cloud_deploy.rank_engine.ab_test import list_test_dates
@@ -1557,7 +1562,7 @@ def admin_ab_test_dates(_: None = Depends(verify_sync_key)):
 
 
 @app.put("/api/v1/admin/ab-test/score")
-def admin_ab_test_score(body: AbTestScoreBody, _: None = Depends(verify_sync_key)):
+def admin_ab_test_score(body: AbTestScoreBody, _: None = Depends(verify_admin_key)):
     """人工评分录入（准确率/洞察/幻觉标记）。"""
     try:
         from cloud_deploy.rank_engine.ab_test import update_quality_score
@@ -1579,7 +1584,7 @@ def admin_ab_test_score(body: AbTestScoreBody, _: None = Depends(verify_sync_key
 def admin_ab_test_report(
     report_date: str,
     mode: str = "A",
-    _: None = Depends(verify_sync_key),
+    _: None = Depends(verify_admin_key),
 ):
     """读取指定日期 + 模式的 advice.json（用于 admin 并排预览 A/B 报告）。"""
     import re as _re
