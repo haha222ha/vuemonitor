@@ -439,7 +439,7 @@ def admin_portal_page():
     )
 
 
-@app.get("/api/v1/health")
+@app.api_route("/api/v1/health", methods=["GET", "HEAD"])
 def health():
     return {"status": "ok"}
 
@@ -1173,6 +1173,39 @@ def admin_list_codes(
 def admin_revoke_code(code: str, _: None = Depends(verify_sync_key)):
     try:
         return db.revoke_auth_code(code)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"数据库未就绪: {e}") from e
+
+
+class AdminMemberTargetBody(BaseModel):
+    user_id: int | None = None
+    username: str = Field(default="", max_length=64)
+
+
+@app.post("/api/v1/admin/members/kick-sessions")
+def admin_kick_member_sessions(body: AdminMemberTargetBody, _: None = Depends(verify_sync_key)):
+    """运维：仅踢下线（不改会员资格）。"""
+    try:
+        return db.admin_kick_member_sessions(
+            user_id=body.user_id,
+            username=(body.username or "").strip() or None,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"数据库未就绪: {e}") from e
+
+
+@app.post("/api/v1/admin/members/disable")
+def admin_disable_member(body: AdminMemberTargetBody, _: None = Depends(verify_sync_key)):
+    """运维：停用在期会员 + 踢会话。"""
+    try:
+        return db.admin_disable_member(
+            user_id=body.user_id,
+            username=(body.username or "").strip() or None,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:

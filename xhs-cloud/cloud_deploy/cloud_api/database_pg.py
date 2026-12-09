@@ -833,6 +833,83 @@ def invalidate_all_member_sessions(user_id: int) -> None:
         conn.close()
 
 
+def resolve_member_user_id(*, user_id: int | None = None, username: str | None = None) -> int:
+    if user_id is not None and int(user_id) > 0:
+        uid = int(user_id)
+        conn = _conn()
+        try:
+            with conn.cursor() as c:
+                c.execute("SET search_path TO xhs_monitor, public")
+                c.execute("SELECT id FROM users WHERE id=%s", (uid,))
+                if not c.fetchone():
+                    raise ValueError("用户不存在")
+        finally:
+            conn.close()
+        return uid
+    name = (username or "").strip()
+    if not name:
+        raise ValueError("请提供 user_id 或 username")
+    conn = _conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            c.execute("SELECT id FROM users WHERE username=%s", (name,))
+            row = c.fetchone()
+            if not row:
+                raise ValueError("用户不存在")
+            return int(row["id"])
+    finally:
+        conn.close()
+
+
+def admin_kick_member_sessions(*, user_id: int | None = None, username: str | None = None) -> dict:
+    uid = resolve_member_user_id(user_id=user_id, username=username)
+    invalidate_all_member_sessions(uid)
+    profile = get_member_profile(uid) or {"id": uid}
+    return {
+        "user_id": uid,
+        "username": profile.get("username") or username or "",
+        "sessions_kicked": True,
+        "message": "已踢下线全部会话",
+    }
+
+
+def admin_disable_member(*, user_id: int | None = None, username: str | None = None) -> dict:
+    """停用在期会员资格并踢会话（可用新授权码续费重新开通）。"""
+    uid = resolve_member_user_id(user_id=user_id, username=username)
+    conn = _conn()
+    disabled = 0
+    try:
+        with conn.cursor() as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            c.execute(
+                """UPDATE memberships SET status='revoked'
+                   WHERE user_id=%s AND status='active'""",
+                (uid,),
+            )
+            disabled = c.rowcount or 0
+            c.execute(
+                """UPDATE users SET
+                       pc_session_version = COALESCE(pc_session_version, 0) + 1,
+                       web_session_version = COALESCE(web_session_version, 0) + 1,
+                       session_version = COALESCE(session_version, 0) + 1
+                   WHERE id=%s""",
+                (uid,),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    profile = get_member_profile(uid) or {"id": uid}
+    return {
+        "user_id": uid,
+        "username": profile.get("username") or username or "",
+        "memberships_revoked": int(disabled),
+        "sessions_kicked": True,
+        "is_active": bool(profile.get("is_active")),
+        "message": "已停用会员并踢下线" if disabled else "无在期会员，已踢下线会话",
+    }
+
+
 def get_active_member(user_id: int) -> dict | None:
     conn = _conn()
     try:
