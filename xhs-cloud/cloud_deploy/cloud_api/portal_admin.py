@@ -15,13 +15,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from cloud_deploy.cloud_api import database as db
+from fastapi.security import HTTPAuthorizationCredentials
+
 from cloud_deploy.cloud_api.auth import (
     clear_auth_fails,
+    clear_member_cookie_response,
     client_ip,
     current_member,
+    decode_token,
+    decode_token_graceful,
     issue_member_token,
+    member_auth_response,
     rate_limit_auth,
     record_auth_fail,
+    resolve_member_token,
+    security,
 )
 from cloud_deploy.cloud_api.config import get_settings
 
@@ -260,13 +268,38 @@ def portal_login(body: PortalLoginRequest, request: Request):
     device_id = (body.device_id or "web:admin-portal").strip()
     device_label = (body.device_label or "admin-portal").strip()
     token = issue_member_token(user["id"], user["username"], device_id, device_label)
-    return {
+    # HttpOnly Cookie 持久会话；JSON 里仍带 access_token 供本页内存短持
+    return member_auth_response({
         "access_token": token,
         "token_type": "bearer",
         "username": user["username"],
         "role": "admin",
         "plan_code": user.get("plan_code") or "admin",
-    }
+    })
+
+
+@router.post("/logout")
+def portal_logout(
+    request: Request,
+    cred: HTTPAuthorizationCredentials | None = Depends(security),
+):
+    """清 Cookie 并抬会话版本，使 localStorage 残留 JWT 立即失效。"""
+    token = resolve_member_token(cred, request)
+    if token:
+        try:
+            payload = decode_token(token)
+        except Exception:
+            try:
+                payload = decode_token_graceful(token)
+            except Exception:
+                payload = {}
+        try:
+            uid = int((payload or {}).get("sub") or 0)
+            if uid > 0:
+                db.invalidate_all_member_sessions(uid)
+        except Exception:
+            pass
+    return clear_member_cookie_response({"message": "已退出运营后台"})
 
 
 @router.get("/me")

@@ -279,7 +279,8 @@
   </div>
 
   <script>
-    const TOKEN_KEY = "xhs_admin_portal_token";
+    const TOKEN_KEY = "xhs_admin_portal_token"; // 旧 LS 键，仅用于清理
+    const COOKIE_AUTH_FLAG = "xhs_admin_portal_cookie_auth";
     const DEVICE_KEY = "xhs_admin_portal_device";
     function portalDeviceId() {
       let id = localStorage.getItem(DEVICE_KEY) || "";
@@ -294,10 +295,28 @@
     let products = [], currentProduct = "assess", portalLinks = {}, activateTemplates = {};
 
     const $ = (id) => document.getElementById(id);
-    const token = () => localStorage.getItem(TOKEN_KEY) || "";
+    const token = () => window.__xhs_admin_bearer || "";
+
+    function clearDurableAdminJwt() {
+      try { localStorage.removeItem(TOKEN_KEY); } catch (_) {}
+    }
+
+    function setAdminCookieFlag(on) {
+      try {
+        if (on) localStorage.setItem(COOKIE_AUTH_FLAG, "1");
+        else localStorage.removeItem(COOKIE_AUTH_FLAG);
+      } catch (_) {}
+    }
+
+    function hasAdminAuth() {
+      if (window.__xhs_admin_bearer) return true;
+      try { return localStorage.getItem(COOKIE_AUTH_FLAG) === "1"; } catch (_) { return false; }
+    }
 
     function logoutPortal(message) {
-      localStorage.removeItem(TOKEN_KEY);
+      window.__xhs_admin_bearer = null;
+      clearDurableAdminJwt();
+      setAdminCookieFlag(false);
       $("appView").classList.add("hidden");
       $("loginView").classList.remove("hidden");
       $("adminName").textContent = "";
@@ -312,8 +331,9 @@
     async function api(path, opts = {}) {
       const headers = { ...(opts.headers || {}) };
       if (!(opts.body instanceof FormData)) headers["Content-Type"] = "application/json";
-      if (token()) headers.Authorization = "Bearer " + token();
-      const res = await fetch(API + path, { ...opts, headers });
+      const t = token();
+      if (t) headers.Authorization = "Bearer " + t;
+      const res = await fetch(API + path, { ...opts, credentials: "include", headers });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
         logoutPortal("登录已过期，请重新登录");
@@ -695,13 +715,19 @@
       showMsg($("loginMsg"), "");
       try {
         const data = await api("/login", { method: "POST", body: JSON.stringify({ username: $("loginUser").value.trim(), password: $("loginPass").value, device_id: portalDeviceId(), device_label: "admin-portal" }) });
-        localStorage.setItem(TOKEN_KEY, data.access_token);
+        if (data.access_token) window.__xhs_admin_bearer = data.access_token;
+        clearDurableAdminJwt();
+        setAdminCookieFlag(true);
         $("adminName").textContent = data.username || "管理员";
         await enterApp();
       } catch (e) { showMsg($("loginMsg"), e.message || "登录失败"); }
     };
 
-    $("logoutBtn").onclick = () => { localStorage.removeItem(TOKEN_KEY); location.reload(); };
+    $("logoutBtn").onclick = async () => {
+      try { await api("/logout", { method: "POST", body: "{}" }); } catch (_) {}
+      logoutPortal("");
+      location.reload();
+    };
     $("genBtn").onclick = async () => {
       showMsg($("topMsg"), "");
       try {
@@ -735,9 +761,15 @@
     });
 
     (async function boot() {
-      if (!token()) return;
-      try { await api("/me"); await enterApp(); }
-      catch { localStorage.removeItem(TOKEN_KEY); }
+      clearDurableAdminJwt();
+      try {
+        const me = await api("/me");
+        setAdminCookieFlag(true);
+        $("adminName").textContent = (me && me.username) || "管理员";
+        await enterApp();
+      } catch {
+        setAdminCookieFlag(false);
+      }
     })();
   </script>
 </body>
