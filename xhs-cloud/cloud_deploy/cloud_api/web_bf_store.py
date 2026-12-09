@@ -277,6 +277,49 @@ def status_summary() -> dict[str, Any]:
         }
 
 
+def inflight_goods_ids() -> dict[str, Any]:
+    """pending + claimed 批里尚未结案的 goods_id（供本机填队列去重）。"""
+    with _lock:
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        expired = _expire_stale(batches)
+        if expired:
+            q["batches"] = batches
+            _save_json(_queue_path(), q)
+        ids: list[str] = []
+        seen: set[str] = set()
+        batch_n = 0
+        pending_n = 0
+        claimed_n = 0
+        for _bid, row in batches.items():
+            if not isinstance(row, dict):
+                continue
+            st = str(row.get("status") or "")
+            if st not in ("pending", "claimed"):
+                continue
+            batch_n += 1
+            if st == "pending":
+                pending_n += 1
+            else:
+                claimed_n += 1
+            for g in row.get("goods_ids") or []:
+                gid = str(g or "").strip()
+                if not gid or gid in seen:
+                    continue
+                seen.add(gid)
+                ids.append(gid)
+        return {
+            "ok": True,
+            "n": len(ids),
+            "batch_n": batch_n,
+            "pending": pending_n,
+            "claimed": claimed_n,
+            "goods_ids": ids,
+            "expired_requeued": int(expired or 0),
+            "updated_at": _now(),
+        }
+
+
 def enqueue_batch(
     goods_ids: list[str],
     *,

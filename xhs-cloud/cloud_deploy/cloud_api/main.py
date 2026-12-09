@@ -2088,6 +2088,14 @@ def sync_web_bf_status(_: None = Depends(verify_sync_key)):
     return wbf.status_summary()
 
 
+@app.get("/api/v1/sync/web-bf-inflight-ids")
+def sync_web_bf_inflight_ids(_: None = Depends(verify_sync_key)):
+    """pending+claimed 在途 goods_id，供本机一次填满剩余队列时去重。"""
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.inflight_goods_ids()
+
+
 @app.post("/api/v1/sync/web-bf-enqueue")
 def sync_web_bf_enqueue(body: WebBfEnqueueBody, _: None = Depends(verify_sync_key)):
     from cloud_deploy.cloud_api import web_bf_store as wbf
