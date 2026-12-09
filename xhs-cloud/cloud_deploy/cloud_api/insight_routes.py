@@ -13,7 +13,12 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, field_validator
 
-from cloud_deploy.cloud_api.auth import current_user, member_from_token, security
+from cloud_deploy.cloud_api.auth import (
+    current_user,
+    member_from_token,
+    resolve_member_token,
+    security,
+)
 from cloud_deploy.cloud_api.entitlements_v2 import can_insight_generate, filter_insight_library
 from cloud_deploy.cloud_api.member_entitlements import assert_insight_allowed
 
@@ -125,8 +130,9 @@ def _strip_internal_fields(data: dict) -> None:
 def _user_for_request(
     access_token: str,
     cred: HTTPAuthorizationCredentials | None,
+    request: Request | None = None,
 ) -> dict:
-    token = (cred.credentials if cred else None) or (access_token or "").strip()
+    token = resolve_member_token(cred, request, access_token)
     if not token:
         raise HTTPException(status_code=401, detail="需要登录")
     return member_from_token(token)
@@ -568,9 +574,10 @@ def insight_view(
     report_date: str,
     category: str,
     access_token: str = "",
+    request: Request = None,
     cred: HTTPAuthorizationCredentials | None = Depends(security),
 ):
-    user = _user_for_request(access_token, cred)
+    user = _user_for_request(access_token, cred, request)
     assert_insight_allowed(user["id"])
     _validate_path_params(report_date, category)
     path = _resolve_insight_html(report_date, category)
@@ -585,10 +592,11 @@ def insight_pdf_export(
     report_date: str,
     category: str,
     access_token: str = "",
+    request: Request = None,
     cred: HTTPAuthorizationCredentials | None = Depends(security),
 ):
     """Q2-6：Pro 打印友好 PDF 摘要（浏览器另存为 PDF）。"""
-    user = _user_for_request(access_token, cred)
+    user = _user_for_request(access_token, cred, request)
     ent = assert_insight_allowed(user["id"])
     from cloud_deploy.cloud_api.entitlements_v2 import can_insight_pdf
     from cloud_deploy.reporting.insight_pdf_export import render_print_summary

@@ -33,6 +33,7 @@ from cloud_deploy.cloud_api.auth import (
     current_member,
     current_user,
     decode_token,
+    decode_token_graceful,
     issue_member_token,
     login_member,
     login_member_by_code,
@@ -497,7 +498,26 @@ def register(body: RegisterBody, request: Request):
 
 
 @app.post("/api/v1/auth/logout")
-def logout_member():
+def logout_member(
+    request: Request,
+    cred: HTTPAuthorizationCredentials | None = Depends(security),
+):
+    """清 Cookie，并抬升会话版本，使其它端 / 已泄露 JWT 立即失效。"""
+    token = resolve_member_token(cred, request)
+    if token:
+        try:
+            payload = decode_token(token)
+            uid = int(payload.get("sub") or 0)
+            if uid > 0:
+                db.invalidate_all_member_sessions(uid)
+        except Exception:
+            try:
+                payload = decode_token_graceful(token)
+                uid = int(payload.get("sub") or 0)
+                if uid > 0:
+                    db.invalidate_all_member_sessions(uid)
+            except Exception:
+                pass
     return clear_member_cookie_response()
 
 
@@ -767,7 +787,8 @@ def download_report(
     """方案 B 整包下载 — ProductAnalyzer cloud_client.download_report_zip 主入口。"""
     from cloud_deploy.cloud_api.auth import member_from_token
 
-    token = (cred.credentials if cred else None) or (access_token or "").strip()
+    # Cookie / Bearer 优先；query access_token 仅兼容旧客户端，新前端不再往 URL 塞 JWT
+    token = resolve_member_token(cred, request, access_token)
     if not token:
         raise HTTPException(status_code=401, detail="需要登录")
     user = member_from_token(token)
@@ -815,7 +836,7 @@ def member_report_view_file(
     from cloud_deploy.cloud_api.auth import member_from_token
     from cloud_deploy.cloud_api.member_report_preview import read_member_report_file
 
-    token = (cred.credentials if cred else None) or (access_token or "").strip()
+    token = resolve_member_token(cred, request, access_token)
     if not token:
         raise HTTPException(status_code=401, detail="需要登录")
     user = member_from_token(token)
@@ -823,11 +844,12 @@ def member_report_view_file(
     if not db.member_can_download_report(user["id"], report_date, archive_type):
         raise HTTPException(status_code=403, detail="无权预览该报告")
     try:
+        # 预览子资源走同站 Cookie，HTML 改写不再嵌入 JWT
         path, media_type, rewritten = read_member_report_file(
             report_date,
             archive_type,
             file_path,
-            access_token=token,
+            access_token="",
         )
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e) or "文件不存在") from e

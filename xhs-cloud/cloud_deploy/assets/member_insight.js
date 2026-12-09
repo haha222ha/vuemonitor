@@ -95,25 +95,14 @@
 
 
   function insightViewUrl(reportDate, category) {
-
-    var t = loadStored(STORAGE.token);
-
-    var base = '/api/v1/member/insight/' + encodeURIComponent(reportDate) + '/' + encodeURIComponent(category) + '/view';
-
-    return t ? base + '?access_token=' + encodeURIComponent(t) : base;
-
+    // 同站 Cookie 鉴权；不再把 JWT 写进地址栏
+    return '/api/v1/member/insight/' + encodeURIComponent(reportDate) + '/' + encodeURIComponent(category) + '/view';
   }
 
 
 
   function insightPdfUrl(reportDate, category) {
-
-    var t = loadStored(STORAGE.token);
-
-    var base = '/api/v1/member/insight/' + encodeURIComponent(reportDate) + '/' + encodeURIComponent(category) + '/pdf';
-
-    return t ? base + '?access_token=' + encodeURIComponent(t) + '&autoprint=1' : base + '?autoprint=1';
-
+    return '/api/v1/member/insight/' + encodeURIComponent(reportDate) + '/' + encodeURIComponent(category) + '/pdf?autoprint=1';
   }
 
 

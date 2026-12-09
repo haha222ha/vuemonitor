@@ -59,18 +59,16 @@ function setEntry(ent) {
 }
 
 function viewUrl(ent) {
-  const t = token();
+  // 鉴权走同站 HttpOnly Cookie，禁止把 JWT 塞进 iframe URL（防历史/Referer 泄露）
   return '/api/v1/member/reports/' + encodeURIComponent(reportDate)
     + '/view/' + encodeURIComponent(ent || entry)
-    + '?archive_type=' + encodeURIComponent(archiveType)
-    + '&access_token=' + encodeURIComponent(t);
+    + '?archive_type=' + encodeURIComponent(archiveType);
 }
 
 function loadFrame() {
-  const t = token();
   const frame = document.getElementById('frame');
   const empty = document.getElementById('empty');
-  if (!t || !reportDate) {
+  if (!reportDate) {
     frame.classList.add('hidden');
     empty.classList.remove('hidden');
     empty.textContent = '请先登录会员中心后再预览。ProductAnalyzer 可在「云端报告库」直接下载打开。';
@@ -82,11 +80,9 @@ function loadFrame() {
 }
 
 function downloadZip() {
-  const t = token();
-  if (!t || !reportDate) return;
+  if (!reportDate) return;
   const url = '/api/v1/member/reports/' + encodeURIComponent(reportDate)
-    + '/download?archive_type=' + encodeURIComponent(archiveType)
-    + '&access_token=' + encodeURIComponent(t);
+    + '/download?archive_type=' + encodeURIComponent(archiveType);
   const a = document.createElement('a');
   a.href = url;
   a.download = '';

@@ -841,8 +841,8 @@ var MemberReader = (function () {
     if (body) body.classList.add('hidden');
     if (frameWrap) frameWrap.classList.remove('hidden');
     if (frame) {
-      var t = getToken();
-      frame.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'access_token=' + encodeURIComponent(t);
+      // Cookie 会话即可；勿把 JWT 拼进 iframe src
+      frame.src = url;
     }
     setState('READING');
     // iframe 加载完成后隐藏 AI overlay（如有）
@@ -858,8 +858,7 @@ var MemberReader = (function () {
     if (body) body.classList.add('hidden');
     if (frameWrap) frameWrap.classList.remove('hidden');
     if (frame) {
-      var t = getToken();
-      frame.src = '/api/v1/member/advisor/' + encodeURIComponent(date) + '/view?access_token=' + encodeURIComponent(t);
+      frame.src = '/api/v1/member/advisor/' + encodeURIComponent(date) + '/view';
     }
     updateChrome('AI 选品顾问', date);
     setState('READING');

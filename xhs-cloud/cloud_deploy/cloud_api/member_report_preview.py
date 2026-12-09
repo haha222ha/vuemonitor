@@ -161,14 +161,18 @@ def rewrite_preview_html(
     *,
     report_date: str,
     archive_type: str,
-    access_token: str,
+    access_token: str = "",
 ) -> str:
-    """iframe 内 HTML 的相对资源需带会员 token，否则二次请求 401。"""
+    """iframe 内相对资源改为绝对 view URL；鉴权靠同站 HttpOnly Cookie（不再把 JWT 写进 URL）。"""
     safe_date = quote(str(report_date or "")[:10], safe="")
     safe_type = quote(str(archive_type or "member_daily_zip"), safe="")
-    token_q = quote((access_token or "").strip(), safe="")
     base = f"/api/v1/member/reports/{safe_date}/view"
-    query = f"?archive_type={safe_type}&access_token={token_q}"
+    # 兼容旧调用方仍可传入 access_token，但默认不写进地址栏 / Referer
+    token = (access_token or "").strip()
+    if token:
+        query = f"?archive_type={safe_type}&access_token={quote(token, safe='')}"
+    else:
+        query = f"?archive_type={safe_type}"
 
     def _abs_url(name: str) -> str:
         return f"{base}/{quote(name, safe='/')}{query}"
