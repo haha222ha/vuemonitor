@@ -799,6 +799,7 @@ const STORAGE = {
   topNav: 'xhs_portal_topnav',
 };
 const TOKEN_COOKIE = 'xhs_member_token';
+const COOKIE_AUTH_FLAG = 'xhs_member_cookie_auth';
 let payPollTimer = null;
 let payPlans = [];
 let addonPlans = [];
@@ -856,14 +857,8 @@ function clearTokenCookie() {
 function loadStored(key) {
   try {
     if (key === STORAGE.token) {
-      const ls = localStorage.getItem(key);
-      if (ls) return ls;
-      const ck = loadTokenCookie();
-      if (ck) {
-        try { localStorage.setItem(key, ck); } catch (_) {}
-        return ck;
-      }
-      return null;
+      // 仅兼容旧版残留；新登录不再写入 JWT 到 LS / 可读 Cookie
+      return localStorage.getItem(key) || loadTokenCookie() || null;
     }
     return localStorage.getItem(key);
   } catch (_) {
@@ -873,13 +868,34 @@ function loadStored(key) {
 }
 
 function saveStored(key, val) {
+  if (key === STORAGE.token) {
+    // 禁止把 JWT 持久化到 XSS 可读存储
+    return;
+  }
   try { localStorage.setItem(key, val); } catch (_) {}
-  if (key === STORAGE.token) saveTokenCookie(val);
 }
 
 function removeStored(key) {
   try { localStorage.removeItem(key); } catch (_) {}
   if (key === STORAGE.token) clearTokenCookie();
+}
+
+function setCookieAuthFlag(on) {
+  try {
+    if (on) localStorage.setItem(COOKIE_AUTH_FLAG, '1');
+    else localStorage.removeItem(COOKIE_AUTH_FLAG);
+  } catch (_) {}
+}
+
+function hasMemberAuth() {
+  if (window.__xhs_bearer) return true;
+  if (loadStored(STORAGE.token)) return true; // 旧会话迁移
+  try { return localStorage.getItem(COOKIE_AUTH_FLAG) === '1'; } catch (_) { return false; }
+}
+
+function clearDurableJwtCopies() {
+  try { localStorage.removeItem(STORAGE.token); } catch (_) {}
+  clearTokenCookie();
 }
 
 function randomDeviceSuffix() {
@@ -1007,13 +1023,14 @@ function switchDash(name) {
 }
 
 function saveSession(token, membership, username) {
-  if (token) saveStored(STORAGE.token, token);
   if (username) saveStored(STORAGE.username, username);
   if (membership) saveStored(STORAGE.profile, JSON.stringify(membership));
   saveStored(STORAGE.activated, '1');
-  if (token && !loadStored(STORAGE.token) && !loadTokenCookie()) {
-    console.warn('xhs member: token not persisted — check browser privacy / incognito settings');
-  }
+  setCookieAuthFlag(true);
+  // 内存短持 Bearer（本页）；持久会话只靠 HttpOnly xhs_member_session
+  if (token) window.__xhs_bearer = token;
+  clearDurableJwtCopies();
+  try { window.dispatchEvent(new Event('member:login')); } catch (_) {}
 }
 
 function loadCachedProfile() {
@@ -1065,7 +1082,8 @@ function formatApiError(data, statusText, status) {
 function api(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   if (opts.auth) {
-    const t = loadStored(STORAGE.token);
+    // 仅内存 Bearer；持久鉴权靠 credentials + HttpOnly Cookie（勿再读 LS/可读 Cookie）
+    const t = window.__xhs_bearer || '';
     if (t) headers['Authorization'] = 'Bearer ' + t;
   }
   return fetch(path, { ...opts, credentials: 'include', headers }).then(async r => {
@@ -1119,23 +1137,16 @@ function showAuthView() {
   }
 }
 
-/** Hub 已用 HttpOnly 会话登录时，会员页 localStorage 可能为空 → 用 cookie 刷出可存的 access_token */
+/** Hub/本页已写 HttpOnly 会话时：用 Cookie 拉 profile，不再把 JWT 刷进 localStorage */
 async function bootstrapCookieSession() {
-  if (loadStored(STORAGE.token)) return true;
+  if (hasMemberAuth() && loadCachedProfile() && window.__xhs_bearer) return true;
   try {
-    const res = await fetch('/api/v1/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-    if (!res.ok) return false;
-    const data = await res.json();
-    if (!data || !data.access_token) return false;
-    const username = (data.membership && data.membership.username) || '';
-    saveSession(data.access_token, data.membership, username);
+    const data = await api('/api/v1/member/profile', { auth: true });
+    if (!data || !data.username) return false;
+    saveSession(null, data, data.username || '');
     return true;
   } catch (_) {
+    setCookieAuthFlag(false);
     return false;
   }
 }
@@ -1444,8 +1455,10 @@ async function refreshSessionToken() {
 }
 
 async function restoreSession() {
-  const token = loadStored(STORAGE.token);
-  if (!token) return false;
+  if (!hasMemberAuth()) {
+    try { if (!(await bootstrapCookieSession())) return false; } catch (_) { return false; }
+  }
+  if (!hasMemberAuth()) return false;
 
   const cached = loadCachedProfile();
   if (cached) showDashboard(cached);
@@ -1472,7 +1485,9 @@ async function restoreSession() {
     return true;
   } catch (e) {
     if (isAuthError(e)) {
-      removeStored(STORAGE.token);
+      window.__xhs_bearer = null;
+      clearDurableJwtCopies();
+      setCookieAuthFlag(false);
       showAuthView();
       const authMsg = document.getElementById('authMsg');
       const kicked = isDeviceKickedMessage(e.message);
@@ -1666,7 +1681,7 @@ function renderCustomAnalysisPricing() {
     var creditsLine = (credits != null && credits > 0) ? (' 当前剩余 ' + credits + ' 次可用。') : '';
     hint.textContent = active
       ? '您当前为有效会员，将按 ¥' + memberPrice + '/次 结算。支付后可在 PC 端或联系客服提交词库需求。' + creditsLine
-      : (loadStored(STORAGE.token)
+      : (hasMemberAuth()
         ? '当前账号非有效会员，将按 ¥' + guestPrice + '/次 结算。开通会员后定制分析享 ¥' + memberPrice + '/次。' + creditsLine
         : '未登录将按 ¥' + guestPrice + '/次 结算；登录且为有效会员享 ¥' + memberPrice + '/次。');
   }
@@ -1754,13 +1769,12 @@ async function startWxPay() {
   btn.textContent = '正在创建订单…';
   try {
     const headers = { 'Content-Type': 'application/json' };
-    const token = loadStored(STORAGE.token);
     const opts = {
       method: 'POST',
       headers,
       body: JSON.stringify({ plan_code: selectedPlanCode, channel: selectedPayChannel }),
     };
-    if (token) opts.auth = true;
+    if (hasMemberAuth()) opts.auth = true;
     const order = await api('/api/v1/payment/orders', opts);
     currentPayOrder = order.order_no;
     document.getElementById('portalPayCheckout')?.classList.remove('hidden');
@@ -1803,7 +1817,7 @@ async function onPaySuccess(data) {
   document.getElementById('portalPayQrImg')?.classList.add('hidden');
   if (data.fulfilled) {
     showMsg(msgEl, data.message || '支付成功，会员已生效', 'ok');
-    if (loadStored(STORAGE.token)) {
+    if (hasMemberAuth()) {
       try {
         const profile = await api('/api/v1/member/profile', { auth: true });
         showDashboard(profile);
@@ -1815,7 +1829,7 @@ async function onPaySuccess(data) {
     }
     return;
   }
-  if (loadStored(STORAGE.token)) {
+  if (hasMemberAuth()) {
     try {
       const claimed = await api('/api/v1/payment/orders/' + encodeURIComponent(data.order_no) + '/claim', {
         method: 'POST',
@@ -2076,10 +2090,10 @@ function showDashboard(cachedProfile) {
 
 async function loadDashboard(useCacheFirst) {
   const cached = loadCachedProfile();
-  if (!loadStored(STORAGE.token)) {
+  if (!hasMemberAuth()) {
     await bootstrapCookieSession();
   }
-  if (!loadStored(STORAGE.token)) {
+  if (!hasMemberAuth()) {
     showAuthView();
     return;
   }
@@ -2136,12 +2150,15 @@ function logout() {
   if (overlay) overlay.classList.add('hidden');
   _broadcastPendingAck = false;
   api('/api/v1/auth/logout', { method: 'POST', auth: true }).catch(function () {});
-  removeStored(STORAGE.token);
+  window.__xhs_bearer = null;
+  clearDurableJwtCopies();
+  setCookieAuthFlag(false);
   removeStored(STORAGE.profile);
   removeStored(STORAGE.activated);
   try { localStorage.removeItem('xhs_member_dash_tab'); } catch (_) {}
   try { localStorage.removeItem('xhs_member_portal_tab'); } catch (_) {}
   try { localStorage.removeItem('xhs_member_expired_hint'); } catch (_) {}
+  try { window.dispatchEvent(new Event('member:logout')); } catch (_) {}
   if (window.MemberRouter && MemberRouter.resetBoot) MemberRouter.resetBoot();
   document.body.removeAttribute('data-reader-state');
   var banner = document.getElementById('expiryBanner');
@@ -2292,10 +2309,8 @@ async function doChangePassword() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ new_password, current_password })
     });
-    if (res.access_token && res.membership) {
-      saveSession(res.access_token, res.membership, res.membership.username || '');
-    } else if (res.access_token) {
-      try { localStorage.setItem('xhs_member_token', res.access_token); } catch (_) {}
+    if (res.access_token) {
+      saveSession(res.access_token, res.membership || loadCachedProfile(), (res.membership && res.membership.username) || '');
     }
     document.getElementById('pwdCurrent').value = '';
     document.getElementById('pwdNew').value = '';
@@ -2379,7 +2394,7 @@ async function doRenew() {
       body: JSON.stringify({ auth_code })
     });
     const membership = res.membership || {};
-    saveSession(loadStored(STORAGE.token), membership, membership.username || loadStored(STORAGE.username));
+    saveSession(window.__xhs_bearer || null, membership, membership.username || loadStored(STORAGE.username));
     renderProfile(membership);
     document.getElementById('renewCode').value = '';
     showDashRenewFeedback(res.message || '续费成功，会员状态已更新', 'ok');
@@ -2546,7 +2561,7 @@ function closeBroadcastModal() {
 }
 
 async function loadMemberBroadcast(membership) {
-  if (!loadStored(STORAGE.token)) return;
+  if (!hasMemberAuth()) return;
   try {
     var data = await api('/api/v1/member/broadcast', { auth: true });
     _broadcastState = data;
@@ -2562,7 +2577,7 @@ async function loadMemberBroadcast(membership) {
   loadClientDownload();
   restoreFormFields();
   renderDemoCards();
-  updatePortalVisibility(loadCachedProfile(), !!loadStored(STORAGE.token));
+  updatePortalVisibility(loadCachedProfile(), hasMemberAuth());
 
   const resetParam = new URLSearchParams(location.search).get('reset');
   if (resetParam) {
@@ -2574,24 +2589,27 @@ async function loadMemberBroadcast(membership) {
     showMsg(authMsg, '浏览器未允许本站保存登录状态（请关闭无痕模式，或检查隐私/存储权限）', 'warn');
   }
 
-  let token = loadStored(STORAGE.token);
+  // 清掉历史 XSS 可读 JWT 副本（LS / document.cookie）
+  clearDurableJwtCopies();
+
   const activated = loadStored(STORAGE.activated);
   const cached = loadCachedProfile();
 
-  // 作战台已登录（HttpOnly）时先同步 token，避免掉进免费样例
-  if (!token) {
+  // 作战台/本页已有 HttpOnly 会话时用 Cookie 恢复，避免掉进免费样例
+  if (!hasMemberAuth()) {
     try { await bootstrapCookieSession(); } catch (_) {}
-    token = loadStored(STORAGE.token);
   }
 
-  if (activated && cached && !token) {
+  let authed = hasMemberAuth();
+
+  if (activated && cached && !authed) {
     const authMsg = document.getElementById('authMsg');
     showMsg(authMsg, `欢迎回来 ${cached.username || ''}，登录状态已过期。可用密码登录，或直接输入授权码登录`, 'warn');
     switchTab('login');
     if (preferAccountEntry()) switchPortal('login');
   }
 
-  if (cached && token) {
+  if (cached && authed) {
     showDashboard(cached);
     if (cached.is_active === false) {
       const banner = document.getElementById('expiryBanner');
@@ -2603,25 +2621,27 @@ async function loadMemberBroadcast(membership) {
     await loadDashboard(!!cached);
   } catch (e) {
     if (!isAuthError(e)) {
-      if (cached && token) {
+      if (cached && authed) {
         showDashboard(cached);
         showMsg(document.getElementById('dashMsg'), '网络异常，已显示本地缓存（报告列表可能不是最新）', 'warn');
       }
       return;
     }
-    if (!token && !cached && !activated) return;
+    if (!authed && !cached && !activated) return;
     try {
       await refreshSessionToken();
       await loadDashboard(false);
     } catch (e2) {
       if (isAuthError(e2)) {
-        removeStored(STORAGE.token);
+        window.__xhs_bearer = null;
+        clearDurableJwtCopies();
+        setCookieAuthFlag(false);
         removeStored(STORAGE.profile);
         showAuthView();
         const authMsg = document.getElementById('authMsg');
         if (cached && cached.username) {
           showMsg(authMsg, '会话已过期，请重新输入密码或授权码', 'warn');
-        } else if (token || activated) {
+        } else if (authed || activated) {
           showMsg(authMsg, e2.message || '请重新登录', 'warn');
         }
         switchTab('login');
@@ -3063,21 +3083,17 @@ function hideAdvisorChatFab() {
 
 // 监听会员登录状态
 (function() {
-  // 检查 token 是否存在
   try {
-    var token = localStorage.getItem('xhs_member_token') || '';
-    if (token) {
+    if (typeof hasMemberAuth === 'function' ? hasMemberAuth() : (localStorage.getItem(COOKIE_AUTH_FLAG) === '1')) {
       showAdvisorChatFab();
     }
   } catch (e) {}
-  // 监听 storage 变化（其他标签页登录/登出）
   window.addEventListener('storage', function(e) {
-    if (e.key === 'xhs_member_token') {
+    if (e.key === COOKIE_AUTH_FLAG || e.key === 'xhs_member_token') {
       if (e.newValue) showAdvisorChatFab();
       else hideAdvisorChatFab();
     }
   });
-  // 监听自定义事件（同标签页登录/登出）
   window.addEventListener('member:login', showAdvisorChatFab);
   window.addEventListener('member:logout', hideAdvisorChatFab);
 })();

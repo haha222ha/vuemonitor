@@ -150,16 +150,29 @@
     el.className = "msg" + (text ? (" on " + (kind || "warn")) : "");
   }
   function loadToken() {
-    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
+    // 持久会话靠 HttpOnly Cookie；仅本页内存可持短时 Bearer
+    return window.__xhs_bearer || "";
   }
   function saveToken(t) {
-    try { if (t) localStorage.setItem(TOKEN_KEY, t); } catch (e) {}
+    if (t) window.__xhs_bearer = t;
+    try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+    try { localStorage.setItem("xhs_member_cookie_auth", "1"); } catch (e) {}
   }
   function clearToken() {
+    window.__xhs_bearer = null;
     try {
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(PROFILE_KEY);
+      localStorage.removeItem("xhs_member_cookie_auth");
     } catch (e) {}
+  }
+  function hasAuth() {
+    if (window.__xhs_bearer) return true;
+    try {
+      if (localStorage.getItem("xhs_member_cookie_auth") === "1") return true;
+      if (localStorage.getItem(TOKEN_KEY)) return true;
+    } catch (e) {}
+    return false;
   }
   function deviceId() {
     var id = "";
@@ -203,12 +216,12 @@
   }
 
   async function bootstrapCookie() {
-    if (loadToken()) return true;
+    if (hasAuth() && window.__xhs_bearer) return true;
     try {
-      var data = await api("/api/v1/auth/refresh", { method: "POST", body: {} });
-      if (data.access_token) {
-        saveToken(data.access_token);
-        if (data.membership) renderProfile(data.membership);
+      var data = await api("/api/v1/member/profile", { auth: true });
+      if (data && data.username) {
+        try { localStorage.setItem("xhs_member_cookie_auth", "1"); } catch (e) {}
+        renderProfile(data);
         return true;
       }
     } catch (e) {}
@@ -386,8 +399,9 @@
   window.reloadProfile = reloadProfile;
 
   (async function boot() {
-    await bootstrapCookie();
-    if (loadToken()) {
+    try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+    var ok = await bootstrapCookie();
+    if (ok || hasAuth()) {
       try {
         await reloadProfile();
         showMsg("");
