@@ -175,6 +175,14 @@ def _migrate_legacy_columns(c) -> None:
         c.execute("ALTER TABLE report_archives ADD COLUMN status TEXT DEFAULT 'published'")
     if "published_at" not in cols:
         c.execute("ALTER TABLE report_archives ADD COLUMN published_at TEXT")
+    c.execute("PRAGMA table_info(auth_codes)")
+    ac_cols = {row[1] for row in c.fetchall()}
+    if "code_hash" not in ac_cols:
+        c.execute("ALTER TABLE auth_codes ADD COLUMN code_hash TEXT")
+    c.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS auth_codes_code_hash_uidx ON auth_codes(code_hash)"
+    )
+    _backfill_auth_code_hashes(c)
     c.execute("PRAGMA table_info(users)")
     user_cols = {row[1] for row in c.fetchall()}
     for dtype in ("pc", "web"):
@@ -694,11 +702,40 @@ def member_can_download_report(user_id: int, report_date: str, archive_type: str
 
 
 def _normalize_code(code: str) -> str:
-    return code.strip().upper().replace(" ", "").replace("-", "")
+    from cloud_deploy.cloud_api.auth_code_crypto import normalize_auth_code
+
+    return normalize_auth_code(code)
+
+
+def _hash_code(code: str) -> str:
+    from cloud_deploy.cloud_api.auth_code_crypto import hash_auth_code
+
+    return hash_auth_code(code)
 
 
 def _gen_auth_code() -> str:
-    return f"XHS-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+    from cloud_deploy.cloud_api.auth_code_crypto import gen_auth_code
+
+    return gen_auth_code()
+
+
+def _backfill_auth_code_hashes(c) -> None:
+    from cloud_deploy.cloud_api.auth_code_crypto import hash_auth_code
+
+    c.execute(
+        """SELECT id, code FROM auth_codes
+           WHERE code_hash IS NULL OR TRIM(COALESCE(code_hash, '')) = ''"""
+    )
+    for row in c.fetchall() or []:
+        cid = row["id"] if isinstance(row, dict) else row[0]
+        code = row["code"] if isinstance(row, dict) else row[1]
+        digest = hash_auth_code(str(code or ""))
+        if not digest:
+            continue
+        c.execute(
+            "UPDATE auth_codes SET code_hash=? WHERE id=? AND (code_hash IS NULL OR code_hash='')",
+            (digest, cid),
+        )
 
 
 def generate_auth_codes(
@@ -714,11 +751,12 @@ def generate_auth_codes(
     codes = []
     for _ in range(max(1, count)):
         code = _gen_auth_code()
+        digest = _hash_code(code)
         c.execute(
             """INSERT INTO auth_codes
-               (code, plan_code, duration_days, max_activations, note, created_at)
-               VALUES (?,?,?,?,?,?)""",
-            (code, plan_code, duration_days, max_activations, note or None, now),
+               (code, code_hash, plan_code, duration_days, max_activations, note, created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (code, digest, plan_code, duration_days, max_activations, note or None, now),
         )
         codes.append(code)
     conn.commit()
@@ -858,10 +896,21 @@ def get_admin_stats() -> dict:
 
 
 def _fetch_auth_code(c, code: str):
+    digest = _hash_code(code)
+    if digest:
+        c.execute("SELECT * FROM auth_codes WHERE code_hash=?", (digest,))
+        row = c.fetchone()
+        if row:
+            return row
     norm = _normalize_code(code)
     c.execute("SELECT * FROM auth_codes")
     for r in c.fetchall():
         if _normalize_code(r["code"]) == norm:
+            if digest and not (r["code_hash"] if "code_hash" in r.keys() else None):
+                c.execute(
+                    "UPDATE auth_codes SET code_hash=? WHERE id=? AND (code_hash IS NULL OR code_hash='')",
+                    (digest, r["id"]),
+                )
             return r
     return None
 

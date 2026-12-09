@@ -440,6 +440,26 @@ def _migrate_legacy_columns(c) -> None:
         "ALTER TABLE auth_codes ADD COLUMN IF NOT EXISTS bound_username VARCHAR(64)"
     )
     c.execute(
+        "ALTER TABLE auth_codes ADD COLUMN IF NOT EXISTS code_hash VARCHAR(64)"
+    )
+    # 新码更长（约 128bit）；旧 VARCHAR(32) 会截断
+    c.execute(
+        """
+        DO $$ BEGIN
+            ALTER TABLE auth_codes ALTER COLUMN code TYPE VARCHAR(96);
+        EXCEPTION WHEN others THEN NULL;
+        END $$;
+        """
+    )
+    c.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS auth_codes_code_hash_uidx
+        ON auth_codes (code_hash)
+        WHERE code_hash IS NOT NULL AND code_hash <> ''
+        """
+    )
+    _backfill_auth_code_hashes(c)
+    c.execute(
         "ALTER TABLE report_archives ADD COLUMN IF NOT EXISTS status VARCHAR(16) DEFAULT 'published'"
     )
     c.execute(
@@ -1197,10 +1217,6 @@ def member_can_download_report(user_id: int, report_date: str, archive_type: str
     return True
 
 
-def _normalize_code(code: str) -> str:
-    return code.strip().upper().replace(" ", "").replace("-", "")
-
-
 def _normalize_code_purpose(purpose: str | None, note: str | None = None) -> str:
     """open=首开建户；renew=仅续费，禁止新建用户。"""
     p = str(purpose or "").strip().lower()
@@ -1218,8 +1234,46 @@ def auth_code_purpose(row: dict | None) -> str:
     return _normalize_code_purpose(row.get("purpose"), row.get("note"))
 
 
+def _normalize_code(code: str) -> str:
+    from cloud_deploy.cloud_api.auth_code_crypto import normalize_auth_code
+
+    return normalize_auth_code(code)
+
+
+def _hash_code(code: str) -> str:
+    from cloud_deploy.cloud_api.auth_code_crypto import hash_auth_code
+
+    return hash_auth_code(code)
+
+
 def _gen_auth_code() -> str:
-    return f"XHS-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+    from cloud_deploy.cloud_api.auth_code_crypto import gen_auth_code
+
+    return gen_auth_code()
+
+
+def _backfill_auth_code_hashes(c) -> None:
+    """旧码补 code_hash；不改变明文 code（admin 列表与客服发码仍可用）。"""
+    from cloud_deploy.cloud_api.auth_code_crypto import hash_auth_code
+
+    c.execute(
+        """SELECT id, code FROM auth_codes
+           WHERE code_hash IS NULL OR BTRIM(COALESCE(code_hash, '')) = ''"""
+    )
+    rows = c.fetchall() or []
+    for row in rows:
+        # RealDict or tuple
+        if isinstance(row, dict):
+            cid, code = row.get("id"), row.get("code")
+        else:
+            cid, code = row[0], row[1]
+        digest = hash_auth_code(str(code or ""))
+        if not digest:
+            continue
+        c.execute(
+            "UPDATE auth_codes SET code_hash=%s WHERE id=%s AND (code_hash IS NULL OR code_hash='')",
+            (digest, cid),
+        )
 
 
 def generate_auth_codes(
@@ -1236,11 +1290,12 @@ def generate_auth_codes(
             c.execute("SET search_path TO xhs_monitor, public")
             for _ in range(max(1, count)):
                 code = _gen_auth_code()
+                digest = _hash_code(code)
                 c.execute(
                     """INSERT INTO auth_codes
-                       (code, plan_code, duration_days, max_activations, note)
-                       VALUES (%s,%s,%s,%s,%s)""",
-                    (code, plan_code, duration_days, max_activations, note or None),
+                       (code, code_hash, plan_code, duration_days, max_activations, note)
+                       VALUES (%s,%s,%s,%s,%s,%s)""",
+                    (code, digest, plan_code, duration_days, max_activations, note or None),
                 )
                 codes.append(code)
         conn.commit()
@@ -1381,17 +1436,39 @@ def get_admin_stats() -> dict:
 
 
 def _fetch_auth_code(c, code: str) -> dict | None:
-    norm = _normalize_code(code)
-    c.execute(
-        """SELECT id, code, plan_code, duration_days, max_activations,
+    """优先按 code_hash 命中；旧行无 hash 时回落明文规范化匹配并回填 hash。"""
+    digest = _hash_code(code)
+    cols = """id, code, plan_code, duration_days, max_activations,
                   current_activations, status, expires_at, note,
                   COALESCE(purpose, 'open') AS purpose,
-                  bound_username
+                  bound_username, COALESCE(code_hash, '') AS code_hash"""
+    if digest:
+        c.execute(
+            f"SELECT {cols} FROM auth_codes WHERE code_hash = %s",
+            (digest,),
+        )
+        row = c.fetchone()
+        if row:
+            return row
+    norm = _normalize_code(code)
+    c.execute(
+        f"""SELECT {cols}
            FROM auth_codes
            WHERE REPLACE(REPLACE(UPPER(code), '-', ''), ' ', '') = %s""",
         (norm,),
     )
-    return c.fetchone()
+    row = c.fetchone()
+    if row and digest:
+        rid = row["id"] if isinstance(row, dict) else row[0]
+        existing = ""
+        if isinstance(row, dict):
+            existing = str(row.get("code_hash") or "")
+        if not existing:
+            c.execute(
+                "UPDATE auth_codes SET code_hash=%s WHERE id=%s AND (code_hash IS NULL OR code_hash='')",
+                (digest, rid),
+            )
+    return row
 
 
 def _validate_auth_code_row(row: dict | None) -> dict:
