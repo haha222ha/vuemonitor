@@ -852,16 +852,22 @@ def _ingest_channel_board_zip(zip_path: str) -> dict[str, Any]:
 
         report_dir = ""
         for root, _dirs, files in os.walk(extract_root):
-            has_marker = "index.html" in files and "channel_board.json" in files
+            has_json = "channel_board.json" in files
+            has_html = "index.html" in files
             has_boot_js = "channel_board_data.js" in files
             has_shards = os.path.isfile(os.path.join(root, "shards", "manifest.json"))
-            if has_marker and (has_boot_js or has_shards):
+            # 全量数据包可跳过壳（保留云端顶栏）：json + shards 即可
+            # 旧瘦包 / 整包：index + json + (boot js | shards)
+            if has_json and has_shards:
+                report_dir = root
+                break
+            if has_html and has_json and (has_boot_js or has_shards):
                 report_dir = root
                 break
         if not report_dir:
             raise HTTPException(
                 status_code=400,
-                detail="zip 内未找到增量商品库看板目录（需 index.html + channel_board.json + boot js 或 shards/）",
+                detail="zip 内未找到增量商品库看板目录（需 channel_board.json + shards/，或 index.html + channel_board.json + boot js）",
             )
 
         with open(os.path.join(report_dir, "channel_board.json"), encoding="utf-8") as f:
@@ -893,6 +899,11 @@ def _ingest_channel_board_zip(zip_path: str) -> dict[str, Any]:
         boards_root = _boards_root()
         latest = os.path.join(boards_root, "latest")
         overlay = bool(marker.get("overlay"))
+        # 数据包跳壳：禁止 rmtree(latest)，否则现网 index/app.js 被清掉
+        if not os.path.isfile(os.path.join(report_dir, "index.html")):
+            overlay = True
+            marker["overlay"] = True
+            marker["data_pack_skip_shell"] = True
         # overlay=true：只覆盖 zip 内文件，保留已有 shards/facets（修壳/JS 不必重传 500MB+）
         if overlay and os.path.isdir(latest):
             for root, _dirs, files in os.walk(report_dir):
