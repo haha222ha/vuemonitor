@@ -1,37 +1,49 @@
 【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
 
-【今日必做·杀进程丢 ID 续采】若本机刚被 --install-hang 杀掉旧进程、或 2 万批卡在「已领取无载荷」：
-R0) 立刻停掉旧挂机（LaunchAgent/launchctl/计划任务/正在跑的 claim_worker --loop），禁止再对旧批打 web-bf-heartbeat（否则会挡住回队/重领）。
-R1) 下载全量包 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=ckpt1207 并解压，用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件（可整包覆盖 tools/）。
-R2) 自检：脚本内必须有 web-bf-heartbeat、web_bf_worker_ckpt、web-bf-resume；没有则重下包，禁止继续。
-R3) 保留原有 local_sync.env（已有 Sync-Key 不要改乱）；执行：
-   python tools/web_bf_worker_bootstrap.py --install-hang --once
-   再确保挂机跑的是新脚本（LaunchAgent/计划任务指向本仓）。
-R4) 主电脑已把卡住批 wbf-20261207-101247-8533b7（19760）重开为 pending；本机 --loop 应能重新 claim 到这批（或 resume 同 worker）。claim 后必须立刻看到 crawl_data/web_bf_worker_ckpt/ 断点文件。
-R5) 回报：是否已停旧心跳、包版本、claimed batch_id、ckpt 是否落盘、是否在采。勿把 Sync-Key 写进总结。
+【今日必做·2026-12-11·领缺店剩余两批】主电脑已清 ledger 挡光，云队列现有 pending=2（缺店 missing_store 共 29936 条）：
+  · wbf-20261211-180117-788eae  n=20000
+  · wbf-20261211-180127-e1ea31  n=9936
+本任务必须在 **Mac 从机** 执行（本机 Watch 只负责收 zip/apply，不能代替 Mac claim）。
+T0) 确认工作区是全量包/整仓（有 tools/web_bf_claim_worker.py + heartbeat + ckpt）。薄包禁止 claim。
+T1) 保留已有 local_sync.env（已有 Sync-Key 勿改乱）。若无 Key：白话只问一次要 Sync-Key（不是 Cookie）。
+T2) 若 LaunchAgent/claim --loop 已在跑：先查是否已 claimed 上述任一批；已在采则只回报 batch_id/进度，勿重复 --once 抢批。
+T3) 若未在采 / 队列空闲：立刻
+   python3 tools/web_bf_worker_bootstrap.py --install-hang --once
+   （已有 Key 时不必 --set-sync-key）。再确保 LaunchAgent/`--loop` 指向本仓新脚本。
+T4) 验收：云侧 claimed 应变 1～2；本机出现 crawl_data/web_bf_worker_ckpt/；采集中有 web-bf-heartbeat；采完 zip 上传 ok。
+T5) 回报：hostname、worker_id、claimed 的 batch_id、ckpt 是否落盘、是否在采。勿写 Sync-Key。
+
+【兜底·杀进程丢 ID 续采】若刚被 --install-hang 杀掉旧进程、或大批卡在「已领取无载荷」：
+R0) 立刻停掉旧挂机（LaunchAgent/launchctl/正在跑的 claim_worker --loop），禁止再对旧批打 web-bf-heartbeat。
+R1) 下载全量包 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211 并解压，用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件。
+R2) 自检：脚本内必须有 web-bf-heartbeat、web_bf_worker_ckpt、web-bf-resume；没有则重下包。
+R3) python3 tools/web_bf_worker_bootstrap.py --install-hang --once ，再挂 --loop / LaunchAgent。
+R4) 应能 claim 到上表两批之一（或 resume 同 worker）。claim 后必须立刻有 ckpt。
+R5) 回报：是否已停旧心跳、包版本、claimed batch_id、ckpt、是否在采。勿写 Sync-Key。
 
 强制顺序（日常新机 / 跳步否决）：
 0) 【心跳租约 + 断点硬门】打开 tools/web_bf_claim_worker.py：
    - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。
    - 必须能搜到 web_bf_worker_ckpt 与 web-bf-resume（杀进程后续采，禁止只靠内存里的 goods_ids）。
-   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=ckpt1207
-     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件（可整包覆盖 tools/ 与根目录依赖），再继续。
+   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211
+     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件，再继续。
    - 旧脚本不会心跳/不断点；2万批杀进程会丢 ID → 禁止用旧脚本 --loop。
 1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。
 2) 有则读 CURSOR_HANDOFF.md。
-3) 跑：python tools/web_bf_worker_bootstrap.py
+3) 跑：python3 tools/web_bf_worker_bootstrap.py
    - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。
    - env_ready=false → 白话只问一次：请粘贴云端 Sync-Key（不是小红书 Cookie；主电脑/运维给）。
 4) 用户贴来 Sync-Key 后立刻执行：
-   python tools/web_bf_worker_bootstrap.py --set-sync-key "用户的KEY" --install-hang --once
-   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Win计划任务/Mac LaunchAgent；试领一批。）
-5) 若 local_sync.env 已有 Sync-Key：先停旧挂机，再
-   python tools/web_bf_worker_bootstrap.py --install-hang --once
-   然后确保 --loop / LaunchAgent / 计划任务跑的是新 claim_worker。
+   python3 tools/web_bf_worker_bootstrap.py --set-sync-key "用户的KEY" --install-hang --once
+   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Mac LaunchAgent；试领一批。）
+5) 若 local_sync.env 已有 Sync-Key：先停旧挂机（若需升级脚本），再
+   python3 tools/web_bf_worker_bootstrap.py --install-hang --once
+   然后确保 --loop / LaunchAgent 跑的是新 claim_worker。
 6) 验收：
    - claimed=1 且 upload ok，或 empty/队列空也算通；
+   - 今日有货时应领到 wbf-20261211-180117-* 或 wbf-20261211-180127-*；
    - 有货时输出里应出现 lease_mode=heartbeat（或 heartbeat 字段）；大批次不得再只靠 2h 墙钟租约；
    - 大批 claim 后必须有 crawl_data/web_bf_worker_ckpt/ 断点。
    回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。
 
-禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat/无断点的旧 claim_worker 挂 2万批；杀进程后不换 ckpt 包却空转 heartbeat。
+禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat/无断点的旧 claim_worker 挂 2万批；杀进程后不换 ckpt 包却空转 heartbeat；在 Windows 热库主电脑上冒充 Mac 从机 claim。
