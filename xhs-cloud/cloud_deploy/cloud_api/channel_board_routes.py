@@ -1574,14 +1574,6 @@ def channel_board_files(request: Request, path: str = ""):
     rel = (path or "").strip().lstrip("/")
     if not rel or rel.endswith("/"):
         rel = "index.html"
-    if rel == "index.html":
-        board_home = os.path.join(_boards_root(), "latest", "home_workbench.html")
-        if os.path.isfile(board_home):
-            return FileResponse(
-                board_home,
-                media_type="text/html; charset=utf-8",
-                headers={**_NO_STORE, "X-Channel-Board": "1"},
-            )
     target = _safe_file(root, rel)
     if not os.path.isfile(target):
         raise HTTPException(status_code=404, detail="not found")
