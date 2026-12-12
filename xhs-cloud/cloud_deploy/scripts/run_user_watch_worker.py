@@ -227,9 +227,11 @@ def run_once() -> bool:
         worker_id=WORKER_ID,
         prefer_modes=["user_watch"],
     )
-    if not claimed.get("ok"):
+    if not claimed.get("ok") or not int(claimed.get("claimed") or 0):
         return False
-    batch = claimed.get("batch") or claimed
+    batch = claimed.get("batch")
+    if not isinstance(batch, dict) or not str(batch.get("batch_id") or "").strip():
+        return False
     _process_batch(batch, db, web_bf_store)
     return True
 
