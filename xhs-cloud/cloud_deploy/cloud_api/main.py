@@ -1018,6 +1018,47 @@ def ops_recompute_watch_metrics(
     return db.recompute_member_watch_metrics(user_id=user_id)
 
 
+class ComputeWatchMetricsBody(BaseModel):
+    goods_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+@app.post("/api/v1/ops/compute-watch-metrics")
+def ops_compute_watch_metrics(
+    body: ComputeWatchMetricsBody,
+    _: None = Depends(verify_sync_key),
+):
+    """本机监控页拉云端即时指标（只读 snaps 计算）；禁止本机重算。"""
+    if not hasattr(db, "compute_watch_metrics_for_ids"):
+        raise HTTPException(status_code=501, detail="当前库未实现云端监控指标")
+    return db.compute_watch_metrics_for_ids(body.goods_ids or [])
+
+
+class WatchlistMirrorBody(BaseModel):
+    user_id: int | None = None
+    items: list[dict] = Field(default_factory=list, max_length=100)
+    source: str = "local_ops_mirror"
+
+
+@app.post("/api/v1/sync/watchlist-mirror")
+def sync_watchlist_mirror(body: WatchlistMirrorBody, _: None = Depends(verify_sync_key)):
+    """本机运维名单镜像进云端 member_watchlist（供重算落库）；指标仍只在云端算。"""
+    uid = body.user_id
+    if uid is None:
+        import os
+
+        raw = (os.environ.get("XHS_OPS_WATCH_USER_ID") or "").strip()
+        if raw.isdigit():
+            uid = int(raw)
+    if uid is None:
+        raise HTTPException(status_code=400, detail="缺少 user_id（或云主机设 XHS_OPS_WATCH_USER_ID）")
+    if not hasattr(db, "upsert_member_watchlist"):
+        raise HTTPException(status_code=501, detail="当前库未实现监控名单")
+    result = db.upsert_member_watchlist(int(uid), body.items or [], source=body.source or "")
+    if result.get("ok") is False:
+        raise HTTPException(status_code=400, detail=result.get("error") or "镜像失败")
+    return {"message": "监控名单已镜像", "user_id": int(uid), **result}
+
+
 @app.post("/api/v1/member/feedback")
 def member_submit_feedback(body: MemberFeedbackBody, request: Request, user: dict = Depends(current_member)):
     try:

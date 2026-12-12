@@ -2313,6 +2313,58 @@ def ingest_watch_goods_snaps(rows: list) -> dict:
     return {"ok": True, "upserted": n}
 
 
+def compute_watch_metrics_for_ids(goods_ids: list) -> dict:
+    """云端即时算监控指标（只读 snaps，不写库）。本机展示只拉此结果，禁止本地重算。"""
+    from cloud_deploy.cloud_api.member_watch_metrics import metrics_from_snaps
+
+    clean = []
+    seen = set()
+    for raw in goods_ids or []:
+        gid = str(raw or "").strip()
+        if not gid or gid in seen:
+            continue
+        seen.add(gid)
+        clean.append(gid)
+        if len(clean) >= 100:
+            break
+    out: dict[str, dict] = {}
+    snaps_by: dict[str, list] = {}
+    if not clean:
+        return {"ok": True, "items": out, "snap_goods": 0, "metrics_source": "cloud"}
+    conn = _conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            c.execute(
+                """SELECT goods_id, snap_date, sold_num, delta_1d
+                   FROM watch_goods_snaps
+                   WHERE goods_id = ANY(%s)
+                   ORDER BY goods_id, snap_date ASC""",
+                (clean,),
+            )
+            for sr in c.fetchall():
+                snaps_by.setdefault(str(sr["goods_id"]), []).append(
+                    {
+                        "snap_date": str(sr["snap_date"])[:10],
+                        "sold_num": int(sr["sold_num"] or 0),
+                        "delta_1d": int(sr["delta_1d"] or 0),
+                    }
+                )
+        for gid in clean:
+            m = metrics_from_snaps(snaps_by.get(gid) or [])
+            m["metric_source"] = "cloud"
+            out[gid] = m
+    finally:
+        conn.close()
+    return {
+        "ok": True,
+        "items": out,
+        "snap_goods": len([g for g in clean if snaps_by.get(g)]),
+        "requested": len(clean),
+        "metrics_source": "cloud",
+    }
+
+
 def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
     from cloud_deploy.cloud_api.member_watch_metrics import merge_meta, metrics_from_snaps
 
@@ -2352,6 +2404,7 @@ def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
             for wr in watch_rows:
                 gid = str(wr["goods_id"])
                 metrics = metrics_from_snaps(snaps_by.get(gid) or [])
+                metrics["metric_source"] = "cloud"
                 new_meta = merge_meta(wr.get("meta_json"), metrics)
                 c.execute(
                     "UPDATE member_watchlist SET meta_json=%s::jsonb, updated_at=NOW() WHERE user_id=%s AND goods_id=%s",

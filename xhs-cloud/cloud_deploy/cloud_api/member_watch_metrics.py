@@ -74,13 +74,41 @@ def compute_signal_from_snaps(snaps_asc: list[dict[str, Any]]) -> tuple[int, int
     return delta_1d, sum_delta_3d, a_3d, signal
 
 
+def _sum_delta_window(snaps_asc: list[dict[str, Any]], days: int) -> int:
+    if not snaps_asc or days <= 0:
+        return 0
+    chunk = snaps_asc[-int(days) :]
+    total = 0
+    for i, row in enumerate(chunk):
+        raw = row.get("delta_1d")
+        if raw is None:
+            try:
+                sold = int(row.get("sold_num") or 0)
+                abs_i = len(snaps_asc) - len(chunk) + i
+                if abs_i > 0:
+                    prev = int(snaps_asc[abs_i - 1].get("sold_num") or 0)
+                    raw = sold - prev
+                else:
+                    raw = 0
+            except (TypeError, ValueError):
+                raw = 0
+        try:
+            total += max(0, int(raw or 0))
+        except (TypeError, ValueError):
+            pass
+    return int(total)
+
+
 def metrics_from_snaps(hist: list[dict[str, Any]]) -> dict[str, Any]:
     if not hist:
         return {
             "sold_num": 0,
             "delta": None,
             "track_delta_1d": None,
+            "sum_delta_3d": 0,
             "sum_delta_7d": 0,
+            "sum_delta_15d": 0,
+            "sum_delta_30d": 0,
             "actual_gr": None,
             "actual_vsr": None,
             "a_3d": None,
@@ -95,7 +123,10 @@ def metrics_from_snaps(hist: list[dict[str, Any]]) -> dict[str, Any]:
     smeta = SIGNAL_META.get(sig, SIGNAL_META["seed"])
     latest = hist[-1]
     sold_now = int(latest.get("sold_num") or 0)
-    sum7 = int(sum(max(0, int(x.get("delta_1d") or 0)) for x in hist[-7:]))
+    sum3 = _sum_delta_window(hist, 3) or s3
+    sum7 = _sum_delta_window(hist, 7) or sum3
+    sum15 = _sum_delta_window(hist, 15)
+    sum30 = _sum_delta_window(hist, 30)
     actual_gr = None
     actual_vsr = None
     if sold_now > 0 and d1 is not None:
@@ -116,7 +147,10 @@ def metrics_from_snaps(hist: list[dict[str, Any]]) -> dict[str, Any]:
         "sold": sold_now,
         "delta": int(d1),
         "track_delta_1d": int(d1),
-        "sum_delta_7d": sum7 or s3,
+        "sum_delta_3d": sum3,
+        "sum_delta_7d": sum7,
+        "sum_delta_15d": sum15,
+        "sum_delta_30d": sum30,
         "actual_gr": actual_gr,
         "actual_vsr": actual_vsr,
         "a_3d": a3 if len(hist) >= 2 else None,
@@ -181,7 +215,8 @@ def flatten_watch_row(row: Any) -> dict[str, Any]:
     if meta:
         item["meta"] = meta
         for k in (
-            "sold_num", "sold", "delta", "track_delta_1d", "sum_delta_7d",
+            "sold_num", "sold", "delta", "track_delta_1d",
+            "sum_delta_3d", "sum_delta_7d", "sum_delta_15d", "sum_delta_30d",
             "actual_gr", "actual_vsr", "a_3d", "track_a_3d", "track_mini_series",
             "track_snap_days", "track_signal", "track_signal_label", "track_signal_tone",
             "metrics_at", "image_url", "cover", "scene_l2", "scene_l3", "auto_track",

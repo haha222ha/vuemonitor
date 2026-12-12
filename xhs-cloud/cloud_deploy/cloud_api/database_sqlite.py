@@ -1692,6 +1692,60 @@ def ingest_watch_goods_snaps(rows: list) -> dict:
     return {"ok": True, "upserted": n}
 
 
+def compute_watch_metrics_for_ids(goods_ids: list) -> dict:
+    """云端即时算监控指标（只读 snaps）。本机禁止本地重算。"""
+    from cloud_deploy.cloud_api.member_watch_metrics import (
+        ensure_watch_snaps_schema_sqlite,
+        metrics_from_snaps,
+    )
+
+    clean = []
+    seen = set()
+    for raw in goods_ids or []:
+        gid = str(raw or "").strip()
+        if not gid or gid in seen:
+            continue
+        seen.add(gid)
+        clean.append(gid)
+        if len(clean) >= 100:
+            break
+    out: dict = {}
+    snaps_by: dict = {}
+    if not clean:
+        return {"ok": True, "items": out, "snap_goods": 0, "metrics_source": "cloud"}
+    conn = _conn()
+    try:
+        ensure_watch_snaps_schema_sqlite(conn)
+        ph = ",".join("?" for _ in clean)
+        for sr in conn.execute(
+            f"""SELECT goods_id, snap_date, sold_num, delta_1d
+                FROM watch_goods_snaps
+                WHERE goods_id IN ({ph})
+                ORDER BY goods_id, snap_date ASC""",
+            clean,
+        ).fetchall():
+            snaps_by.setdefault(str(sr["goods_id"]), []).append(
+                {
+                    "snap_date": str(sr["snap_date"])[:10],
+                    "sold_num": int(sr["sold_num"] or 0),
+                    "delta_1d": int(sr["delta_1d"] or 0),
+                }
+            )
+        for gid in clean:
+            m = metrics_from_snaps(snaps_by.get(gid) or [])
+            m["metric_source"] = "cloud"
+            out[gid] = m
+    finally:
+        conn.close()
+    return {
+        "ok": True,
+        "items": out,
+        "snap_goods": len([g for g in clean if snaps_by.get(g)]),
+        "requested": len(clean),
+        "metrics_source": "cloud",
+    }
+
+
 def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
     """对监控名单相关 goods 的 snaps 做差，写回各用户 meta_json（不扫全库底账）。"""
     from cloud_deploy.cloud_api.member_watch_metrics import (
@@ -1704,6 +1758,8 @@ def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
     ensure_watch_snaps_schema_sqlite(conn)
     updated_users = 0
     updated_items = 0
+    watch_rows = []
+    gids: list[str] = []
     try:
         if user_id is not None:
             watch_rows = conn.execute(
@@ -1737,6 +1793,7 @@ def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
         for wr in watch_rows:
             gid = str(wr["goods_id"])
             metrics = metrics_from_snaps(snaps_by.get(gid) or [])
+            metrics["metric_source"] = "cloud"
             new_meta = merge_meta(wr["meta_json"], metrics)
             conn.execute(
                 "UPDATE member_watchlist SET meta_json=?, updated_at=? WHERE user_id=? AND goods_id=?",
