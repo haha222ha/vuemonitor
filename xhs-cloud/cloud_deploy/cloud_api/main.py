@@ -1041,22 +1041,11 @@ class WatchlistMirrorBody(BaseModel):
 
 @app.post("/api/v1/sync/watchlist-mirror")
 def sync_watchlist_mirror(body: WatchlistMirrorBody, _: None = Depends(verify_sync_key)):
-    """本机运维名单镜像进云端 member_watchlist（供重算落库）；指标仍只在云端算。"""
-    uid = body.user_id
-    if uid is None:
-        import os
-
-        raw = (os.environ.get("XHS_OPS_WATCH_USER_ID") or "").strip()
-        if raw.isdigit():
-            uid = int(raw)
-    if uid is None:
-        raise HTTPException(status_code=400, detail="缺少 user_id（或云主机设 XHS_OPS_WATCH_USER_ID）")
-    if not hasattr(db, "upsert_member_watchlist"):
-        raise HTTPException(status_code=501, detail="当前库未实现监控名单")
-    result = db.upsert_member_watchlist(int(uid), body.items or [], source=body.source or "")
-    if result.get("ok") is False:
-        raise HTTPException(status_code=400, detail=result.get("error") or "镜像失败")
-    return {"message": "监控名单已镜像", "user_id": int(uid), **result}
+    """已废弃：监控是会员自用，禁止本机运维镜像灌名单。请走会员登录 API。"""
+    raise HTTPException(
+        status_code=410,
+        detail="监控商品仅供登录会员自用；本机运维不得镜像名单。请用 POST /api/v1/member/watchlist",
+    )
 
 
 @app.post("/api/v1/member/feedback")
