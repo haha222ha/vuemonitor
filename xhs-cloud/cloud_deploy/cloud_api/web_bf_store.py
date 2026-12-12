@@ -690,15 +690,30 @@ def resume_claimed_batch(worker_id: str, *, batch_id: str = "") -> dict[str, Any
         return _batch_payload(bid, row, resumed=True)
 
 
+def _normalize_prefer_modes(prefer_modes: list[str] | None) -> list[str]:
+    """claim 优先队列：按顺序匹配 queue_mode；空=兼容旧行为（任意 pending）。"""
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in prefer_modes or []:
+        mode = str(m or "").strip().lower()
+        if not mode or mode in seen:
+            continue
+        seen.add(mode)
+        out.append(mode)
+    return out
+
+
 def claim_batch(
     worker_id: str,
     *,
     batch_id: str | None = None,
     ttl_sec: int | None = None,
     resume: bool = False,
+    prefer_modes: list[str] | None = None,
 ) -> dict[str, Any]:
     wid = str(worker_id or "").strip() or "worker"
     want = str(batch_id or "").strip()
+    prefer = _normalize_prefer_modes(prefer_modes)
     with _lock:
         os.makedirs(_root(), exist_ok=True)
         q = _load_json(_queue_path(), _empty_queue())
@@ -748,7 +763,9 @@ def claim_batch(
         if want:
             row = batches.get(want)
             if isinstance(row, dict) and str(row.get("status") or "") == "pending":
-                picked = (want, row)
+                qm = str(row.get("queue_mode") or "").strip().lower()
+                if (not prefer) or (qm in prefer):
+                    picked = (want, row)
         if picked is None:
             pending = [
                 (str(b.get("created_at") or ""), bid, b)
@@ -756,16 +773,30 @@ def claim_batch(
                 if isinstance(b, dict) and str(b.get("status") or "") == "pending"
             ]
             pending.sort(key=lambda x: x[0])
-            if pending:
+            if prefer:
+                # 按 prefer_modes 顺序置顶（用户盯货 user_watch 须排最前）
+                by_mode: dict[str, list[tuple[str, str, dict]]] = {}
+                for item in pending:
+                    qm = str(item[2].get("queue_mode") or "").strip().lower() or "mixed"
+                    by_mode.setdefault(qm, []).append(item)
+                for mode in prefer:
+                    cands = by_mode.get(mode) or []
+                    if cands:
+                        _c, bid, row = cands[0]
+                        picked = (bid, row)
+                        break
+            elif pending:
                 _c, bid, row = pending[0]
                 picked = (bid, row)
 
         if picked is None:
-            # 无 pending：从全量 lap 池自切一块再领
-            pool = _load_json(_lap_pool_path(), _empty_lap_pool())
-            cut = _materialize_lap_chunk_locked(batches, pool)
-            if cut is not None:
-                picked = cut
+            # 无 pending：从全量 lap 池自切一块再领（仅当未限制 mode，或允许 board_refresh）
+            allow_lap = (not prefer) or ("board_refresh" in prefer)
+            if allow_lap:
+                pool = _load_json(_lap_pool_path(), _empty_lap_pool())
+                cut = _materialize_lap_chunk_locked(batches, pool)
+                if cut is not None:
+                    picked = cut
 
         if picked is None:
             _save_json(_queue_path(), q)

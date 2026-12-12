@@ -2050,6 +2050,8 @@ class WebBfClaimBody(BaseModel):
     batch_id: str = ""
     ttl_sec: int | None = None
     resume: bool = False
+    # 空=兼容旧行为任意 pending；云节点建议 ["user_watch","hot_tail"]；Mac 建议 ["board_refresh"]
+    prefer_modes: list[str] = Field(default_factory=list)
 
 
 class WebBfHeartbeatBody(BaseModel):
@@ -2168,6 +2170,7 @@ def sync_web_bf_claim(body: WebBfClaimBody, _: None = Depends(verify_sync_key)):
         batch_id=body.batch_id or None,
         ttl_sec=body.ttl_sec,
         resume=bool(body.resume),
+        prefer_modes=list(body.prefer_modes or []),
     )
 
 
