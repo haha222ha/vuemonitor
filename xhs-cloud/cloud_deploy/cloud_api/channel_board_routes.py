@@ -1596,42 +1596,7 @@ async def channel_workbench_api_stub(request: Request, path: str = ""):
     rel = (path or "").strip().lstrip("/")
     # 旧壳把 /api/workbench-shortlist 改写成 /workbench/api/workbench-shortlist
     if rel == "workbench-shortlist" or rel.startswith("workbench-shortlist?"):
-        from cloud_deploy.cloud_api import channel_workbench_shortlist as wbs
-
-        owner = _shortlist_owner(request)
-        if request.method == "GET":
-            return JSONResponse(wbs.list_shortlist(owner), headers=_NO_STORE)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        if not isinstance(body, dict):
-            body = {}
-        action = str(body.get("action") or "add").strip().lower()
-        if action == "remove":
-            payload = wbs.remove_item(owner, str(body.get("goods_id") or ""))
-        else:
-            rows = body.get("items")
-            if not isinstance(rows, list):
-                one = {
-                    k: body.get(k)
-                    for k in (
-                        "goods_id",
-                        "title",
-                        "image_url",
-                        "cover",
-                        "scene_l2",
-                        "scene_l3",
-                        "sum_delta_7d",
-                        "sold_num",
-                        "note",
-                        "source",
-                    )
-                }
-                rows = [one] if one.get("goods_id") else []
-            payload = wbs.add_items(owner, rows)
-        code = 200 if payload.get("ok") else 400
-        return JSONResponse(payload, status_code=code, headers=_NO_STORE)
+        return await channel_workbench_shortlist_api(request)
     return JSONResponse(
         {
             "ok": False,
@@ -1679,16 +1644,57 @@ def channel_workbench_files(request: Request, path: str = ""):
     )
 
 
+def _member_user_from_request(request: Request) -> dict | None:
+    """登录会员（非运维 ops）；监控名单权威 = member_watchlist。"""
+    if _ops_cookie_ok(request):
+        return None
+    token = resolve_member_token(None, request)
+    if not token:
+        return None
+    try:
+        user = user_from_token(token)
+        if not user or not user.get("id"):
+            return None
+        if not _member_channel_allowed(int(user["id"])):
+            return None
+        return user
+    except Exception:
+        return None
+
+
 @router.api_route("/api/workbench-shortlist", methods=["GET", "POST"])
 @router.api_route("/channel/api/workbench-shortlist", methods=["GET", "POST"])
 async def channel_workbench_shortlist_api(request: Request):
-    """比货勾选 → 加入任务台短名单（云端可写；按登录身份分桶）。"""
+    """比货勾选 → 加入监控。
+
+    会员登录：读写 **member_watchlist**（与监控商品页同源，避免加入后查不到）。
+    运维 cookie：仍走文件短名单（运维不消费监控数据）。
+    """
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
     from cloud_deploy.cloud_api import channel_workbench_shortlist as wbs
+    from cloud_deploy.cloud_api import database as db
+    from cloud_deploy.cloud_api.member_watch_metrics import DEFAULT_PAGE_SIZE, MAX_MEMBER_WATCHLIST
 
     owner = _shortlist_owner(request)
+    member = _member_user_from_request(request)
+
     if request.method == "GET":
+        if member is not None and hasattr(db, "list_member_watchlist_page"):
+            off = 0
+            lim = DEFAULT_PAGE_SIZE
+            try:
+                off = max(0, int(request.query_params.get("offset") or 0))
+            except Exception:
+                off = 0
+            try:
+                lim = max(1, min(int(request.query_params.get("limit") or DEFAULT_PAGE_SIZE), MAX_MEMBER_WATCHLIST))
+            except Exception:
+                lim = DEFAULT_PAGE_SIZE
+            page = db.list_member_watchlist_page(int(member["id"]), offset=off, limit=lim)
+            page["store"] = "member_watchlist"
+            page["max_items"] = MAX_MEMBER_WATCHLIST
+            return JSONResponse(page, headers=_NO_STORE)
         return JSONResponse(wbs.list_shortlist(owner), headers=_NO_STORE)
 
     try:
@@ -1699,7 +1705,26 @@ async def channel_workbench_shortlist_api(request: Request):
         body = {}
     action = str(body.get("action") or "add").strip().lower()
     if action == "remove":
-        payload = wbs.remove_item(owner, str(body.get("goods_id") or ""))
+        gid = str(body.get("goods_id") or "").strip()
+        if member is not None and hasattr(db, "delete_member_watchlist"):
+            removed = db.delete_member_watchlist(int(member["id"]), [gid] if gid else [])
+            # 兼容旧文件桶，顺带清一下
+            try:
+                wbs.remove_item(owner, gid)
+            except Exception:
+                pass
+            payload = {
+                "ok": True,
+                "removed": gid if removed else None,
+                "count": None,
+                "store": "member_watchlist",
+            }
+            if hasattr(db, "list_member_watchlist_page"):
+                page = db.list_member_watchlist_page(int(member["id"]), offset=0, limit=1)
+                payload["count"] = int(page.get("total") or 0)
+                payload["remaining"] = max(0, MAX_MEMBER_WATCHLIST - int(page.get("total") or 0))
+        else:
+            payload = wbs.remove_item(owner, gid)
     else:
         rows = body.get("items")
         if not isinstance(rows, list):
@@ -1719,7 +1744,31 @@ async def channel_workbench_shortlist_api(request: Request):
                 )
             }
             rows = [one] if one.get("goods_id") else []
-        payload = wbs.add_items(owner, rows)
+        if member is not None and hasattr(db, "upsert_member_watchlist"):
+            result = db.upsert_member_watchlist(
+                int(member["id"]),
+                rows,
+                source=str((rows[0] or {}).get("source") if rows else "") or "board_catalog",
+            )
+            if result.get("ok") is False:
+                raise HTTPException(status_code=400, detail=result.get("error") or "加入监控失败")
+            # 文件桶兼容备份（非权威）
+            try:
+                wbs.add_items(owner, rows)
+            except Exception:
+                pass
+            payload = {
+                "ok": True,
+                "added": int(result.get("added") or 0),
+                "updated": int(result.get("updated") or 0),
+                "count": int(result.get("count") or 0),
+                "max_items": MAX_MEMBER_WATCHLIST,
+                "remaining": int(result.get("remaining") if result.get("remaining") is not None else max(0, MAX_MEMBER_WATCHLIST - int(result.get("count") or 0))),
+                "store": "member_watchlist",
+                "message": "已加入监控商品",
+            }
+        else:
+            payload = wbs.add_items(owner, rows)
     code = 200 if payload.get("ok") else 400
     return JSONResponse(payload, status_code=code, headers=_NO_STORE)
 
