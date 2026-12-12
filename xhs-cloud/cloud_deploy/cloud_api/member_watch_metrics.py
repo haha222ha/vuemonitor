@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 MAX_MEMBER_WATCHLIST = 100
@@ -24,22 +24,56 @@ def _now() -> str:
     return datetime.now().replace(microsecond=0).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def compute_signal_from_snaps(snaps_asc: list[dict[str, Any]]) -> tuple[int, int, float, str]:
-    """与本机 watchlist_auto_tracker 同口径：返回 delta_1d, sum_delta_3d, a_3d, signal。"""
-    if not snaps_asc:
-        return 0, 0, 0.0, "seed"
+def _parse_day(raw: Any) -> date | None:
+    s = str(raw or "").strip()[:10]
+    if len(s) < 10:
+        return None
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _normalized_daily_series(snaps_asc: list[dict[str, Any]]) -> tuple[list[int], int]:
+    """返回归一化每日速率序列（gap>1 且缺单日 delta 时按天均摊）及末段间隔天数。"""
     deltas: list[int] = []
+    last_gap = 1
+    prev_day: date | None = None
     for i, row in enumerate(snaps_asc):
+        cur_day = _parse_day(row.get("snap_date") or row.get("date"))
+        gap = 1
+        if prev_day is not None and cur_day is not None:
+            gap = max(1, (cur_day - prev_day).days)
         raw_d = row.get("delta_1d")
         if raw_d is None and i > 0:
             try:
-                raw_d = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
+                diff = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
+                raw_d = round(diff / gap) if gap > 1 else diff
             except (TypeError, ValueError):
                 raw_d = 0
+        elif raw_d is not None and gap > 1 and i > 0:
+            # 若上游直接把多日差写入了 delta_1d，检测是否等于跨日总差并做折算
+            try:
+                diff = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
+                if diff > 0 and int(raw_d) == diff:
+                    raw_d = round(diff / gap)
+            except (TypeError, ValueError):
+                pass
         try:
             deltas.append(int(raw_d or 0))
         except (TypeError, ValueError):
             deltas.append(0)
+        if cur_day is not None:
+            prev_day = cur_day
+        last_gap = gap
+    return deltas, last_gap
+
+
+def compute_signal_from_snaps(snaps_asc: list[dict[str, Any]]) -> tuple[int, int, float, str]:
+    """与本机 watchlist_auto_tracker 同口径：返回 delta_1d, sum_delta_3d, a_3d, signal（跨日快照已按日均归一化）。"""
+    if not snaps_asc:
+        return 0, 0, 0.0, "seed"
+    deltas, _ = _normalized_daily_series(snaps_asc)
     if not deltas:
         return 0, 0, 0.0, "seed"
     delta_1d = int(deltas[-1])
@@ -75,31 +109,87 @@ def compute_signal_from_snaps(snaps_asc: list[dict[str, Any]]) -> tuple[int, int
 
 
 def _sum_delta_window(snaps_asc: list[dict[str, Any]], days: int) -> int:
+    """按真实自然日历窗口 [latest_day - (days-1), latest_day] 精确累加正增量（跨日区间按重叠天数比例分配）。"""
     if not snaps_asc or days <= 0:
         return 0
-    chunk = snaps_asc[-int(days) :]
-    total = 0
-    for i, row in enumerate(chunk):
+    latest_day = None
+    for row in reversed(snaps_asc):
+        latest_day = _parse_day(row.get("snap_date") or row.get("date"))
+        if latest_day is not None:
+            break
+    if latest_day is None:
+        return 0
+    win_start = latest_day - timedelta(days=int(days) - 1)
+    total = 0.0
+    prev_day: date | None = None
+    for i, row in enumerate(snaps_asc):
+        cur_day = _parse_day(row.get("snap_date") or row.get("date"))
         raw = row.get("delta_1d")
-        if raw is None:
+        if raw is None and i > 0:
             try:
-                sold = int(row.get("sold_num") or 0)
-                abs_i = len(snaps_asc) - len(chunk) + i
-                if abs_i > 0:
-                    prev = int(snaps_asc[abs_i - 1].get("sold_num") or 0)
-                    raw = sold - prev
-                else:
-                    raw = 0
+                raw = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
             except (TypeError, ValueError):
                 raw = 0
+        elif raw is not None and i > 0 and prev_day is not None and cur_day is not None and (cur_day - prev_day).days > 1:
+            try:
+                diff = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
+                if diff > 0 and int(raw) == 0:
+                    raw = diff
+            except (TypeError, ValueError):
+                pass
         try:
-            total += max(0, int(raw or 0))
+            pos_d = max(0, int(raw or 0))
         except (TypeError, ValueError):
-            pass
-    return int(total)
+            pos_d = 0
+        if pos_d > 0 and cur_day is not None:
+            if prev_day is not None and cur_day > prev_day:
+                gap = (cur_day - prev_day).days
+                seg_start = prev_day + timedelta(days=1)
+                ov_start = max(seg_start, win_start)
+                ov_end = min(cur_day, latest_day)
+                if ov_end >= ov_start:
+                    ov_days = (ov_end - ov_start).days + 1
+                    total += pos_d * (ov_days / float(gap))
+            elif cur_day >= win_start:
+                total += pos_d
+        if cur_day is not None:
+            prev_day = cur_day
+    return int(round(total))
 
 
-def metrics_from_snaps(hist: list[dict[str, Any]]) -> dict[str, Any]:
+def _classify_watch_tier(
+    *,
+    hist_len: int,
+    sig: str,
+    streak_up: int,
+    streak_flat: int,
+    sum7: int,
+    a3: float,
+    recent_deltas: list[int],
+    days_since_added: int | None,
+) -> tuple[str, str]:
+    """3 档分层盯盘：daily(每日必盯) / every_3d(3天巡检) / sleep(自动休眠)。"""
+    if days_since_added is not None and days_since_added < 5:
+        return "daily", "校准期·每日盯"
+    if streak_flat >= 7:
+        return "sleep", "已休眠·连续无增"
+    if sig == "topping" and len(recent_deltas) >= 3 and max(recent_deltas[-3:]) <= 1:
+        return "sleep", "已休眠·衰退见顶"
+    if hist_len >= 14 and sig in ("steady", "flat") and 0 < sum7 <= 20 and abs(a3) < 2.0:
+        return "every_3d", "低频巡检(3天)"
+    return "daily", "高优·每日盯"
+
+
+def metrics_from_snaps(
+    hist: list[dict[str, Any]],
+    *,
+    created_at: Any = None,
+) -> dict[str, Any]:
+    days_since_added: int | None = None
+    if created_at is not None:
+        cday = _parse_day(created_at)
+        if cday is not None:
+            days_since_added = max(0, (datetime.now().date() - cday).days)
     if not hist:
         return {
             "sold_num": 0,
@@ -117,8 +207,14 @@ def metrics_from_snaps(hist: list[dict[str, Any]]) -> dict[str, Any]:
             "track_snap_days": 0,
             "track_signal": "seed",
             "track_signal_label": "待日更",
+            "streak_up": 0,
+            "streak_flat": 0,
+            "last_gap_days": 0,
+            "watch_tier": "daily",
+            "watch_tier_label": "校准期·每日盯",
             "metrics_at": _now(),
         }
+    deltas, last_gap = _normalized_daily_series(hist)
     d1, s3, a3, sig = compute_signal_from_snaps(hist)
     smeta = SIGNAL_META.get(sig, SIGNAL_META["seed"])
     latest = hist[-1]
@@ -134,15 +230,46 @@ def metrics_from_snaps(hist: list[dict[str, Any]]) -> dict[str, Any]:
         if base > 0:
             actual_gr = round((float(d1) / float(base)) * 100.0, 2)
         actual_vsr = round((float(d1) / float(sold_now)) * 100.0, 2)
+    streak_up = 0
+    streak_flat = 0
+    for dx in reversed(deltas):
+        if dx > 0:
+            if streak_flat == 0:
+                streak_up += 1
+            else:
+                break
+        elif dx == 0:
+            if streak_up == 0:
+                streak_flat += 1
+            else:
+                break
+        else:
+            break
+    price_val = 0.0
+    try:
+        price_val = float(latest.get("price") or 0)
+    except (TypeError, ValueError):
+        price_val = 0.0
+    est_amt_1d = round(float(d1) * price_val, 2) if (d1 is not None and d1 > 0 and price_val > 0) else None
+    tier, tier_label = _classify_watch_tier(
+        hist_len=len(hist),
+        sig=sig,
+        streak_up=streak_up,
+        streak_flat=streak_flat,
+        sum7=sum7,
+        a3=float(a3 or 0),
+        recent_deltas=deltas,
+        days_since_added=days_since_added,
+    )
     mini = [
         {
             "date": str(x.get("snap_date") or "")[:10],
             "sold": int(x.get("sold_num") or 0),
-            "delta": int(x.get("delta_1d") or 0),
+            "delta": int(deltas[idx]) if idx < len(deltas) else int(x.get("delta_1d") or 0),
         }
-        for x in hist[-7:]
+        for idx, x in list(enumerate(hist))[-7:]
     ]
-    return {
+    out = {
         "sold_num": sold_now,
         "sold": sold_now,
         "delta": int(d1),
@@ -157,11 +284,22 @@ def metrics_from_snaps(hist: list[dict[str, Any]]) -> dict[str, Any]:
         "track_a_3d": a3 if len(hist) >= 2 else None,
         "track_mini_series": mini,
         "track_snap_days": len(hist),
+        "track_last_date": str(latest.get("snap_date") or "")[:10],
         "track_signal": sig,
         "track_signal_label": smeta["label"],
         "track_signal_tone": smeta["tone"],
+        "streak_up": streak_up,
+        "streak_flat": streak_flat,
+        "last_gap_days": last_gap,
+        "watch_tier": tier,
+        "watch_tier_label": tier_label,
         "metrics_at": _now(),
     }
+    if price_val > 0:
+        out["price"] = round(price_val, 2)
+    if est_amt_1d is not None:
+        out["est_amount_1d"] = est_amt_1d
+    return out
 
 
 def ensure_watch_snaps_schema_sqlite(conn: sqlite3.Connection) -> None:
@@ -218,7 +356,9 @@ def flatten_watch_row(row: Any) -> dict[str, Any]:
             "sold_num", "sold", "delta", "track_delta_1d",
             "sum_delta_3d", "sum_delta_7d", "sum_delta_15d", "sum_delta_30d",
             "actual_gr", "actual_vsr", "a_3d", "track_a_3d", "track_mini_series",
-            "track_snap_days", "track_signal", "track_signal_label", "track_signal_tone",
+            "track_snap_days", "track_last_date", "track_signal", "track_signal_label", "track_signal_tone",
+            "price", "est_amount_1d", "streak_up", "streak_flat", "last_gap_days",
+            "watch_tier", "watch_tier_label",
             "metrics_at", "image_url", "cover", "scene_l2", "scene_l3", "auto_track",
         ):
             if k in meta and meta[k] is not None:

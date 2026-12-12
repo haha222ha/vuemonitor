@@ -2336,7 +2336,7 @@ def compute_watch_metrics_for_ids(goods_ids: list) -> dict:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
             c.execute("SET search_path TO xhs_monitor, public")
             c.execute(
-                """SELECT goods_id, snap_date, sold_num, delta_1d
+                """SELECT goods_id, snap_date, sold_num, delta_1d, COALESCE(price, 0) AS price
                    FROM watch_goods_snaps
                    WHERE goods_id = ANY(%s)
                    ORDER BY goods_id, snap_date ASC""",
@@ -2348,6 +2348,7 @@ def compute_watch_metrics_for_ids(goods_ids: list) -> dict:
                         "snap_date": str(sr["snap_date"])[:10],
                         "sold_num": int(sr["sold_num"] or 0),
                         "delta_1d": int(sr["delta_1d"] or 0),
+                        "price": float(sr["price"] or 0),
                     }
                 )
         for gid in clean:
@@ -2377,17 +2378,17 @@ def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
             c.execute("SET search_path TO xhs_monitor, public")
             if user_id is not None:
                 c.execute(
-                    "SELECT user_id, goods_id, meta_json FROM member_watchlist WHERE user_id=%s",
+                    "SELECT user_id, goods_id, meta_json, created_at FROM member_watchlist WHERE user_id=%s",
                     (int(user_id),),
                 )
             else:
-                c.execute("SELECT user_id, goods_id, meta_json FROM member_watchlist")
+                c.execute("SELECT user_id, goods_id, meta_json, created_at FROM member_watchlist")
             watch_rows = c.fetchall()
             gids = sorted({str(r["goods_id"]) for r in watch_rows})
             snaps_by: dict[str, list] = {}
             if gids:
                 c.execute(
-                    """SELECT goods_id, snap_date, sold_num, delta_1d
+                    """SELECT goods_id, snap_date, sold_num, delta_1d, COALESCE(price, 0) AS price
                        FROM watch_goods_snaps
                        WHERE goods_id = ANY(%s)
                        ORDER BY goods_id, snap_date ASC""",
@@ -2399,11 +2400,12 @@ def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
                             "snap_date": str(sr["snap_date"])[:10],
                             "sold_num": int(sr["sold_num"] or 0),
                             "delta_1d": int(sr["delta_1d"] or 0),
+                            "price": float(sr["price"] or 0),
                         }
                     )
             for wr in watch_rows:
                 gid = str(wr["goods_id"])
-                metrics = metrics_from_snaps(snaps_by.get(gid) or [])
+                metrics = metrics_from_snaps(snaps_by.get(gid) or [], created_at=wr.get("created_at"))
                 metrics["metric_source"] = "cloud"
                 new_meta = merge_meta(wr.get("meta_json"), metrics)
                 c.execute(
