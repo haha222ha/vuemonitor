@@ -163,6 +163,18 @@ def _init_db_on_conn(conn) -> None:
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     UNIQUE(user_id, goods_id)
                 );
+                CREATE TABLE IF NOT EXISTS watch_goods_snaps (
+                    goods_id VARCHAR(64) NOT NULL,
+                    snap_date DATE NOT NULL,
+                    sold_num INT DEFAULT 0,
+                    delta_1d INT DEFAULT 0,
+                    price DOUBLE PRECISION DEFAULT 0,
+                    fetch_status VARCHAR(32) DEFAULT 'ok',
+                    fetched_at TIMESTAMPTZ,
+                    PRIMARY KEY (goods_id, snap_date)
+                );
+                CREATE INDEX IF NOT EXISTS idx_watch_snaps_gid_date
+                    ON watch_goods_snaps(goods_id, snap_date);
                 CREATE TABLE IF NOT EXISTS member_feedback (
                     id SERIAL PRIMARY KEY,
                     user_id INT REFERENCES users(id),
@@ -2083,75 +2095,154 @@ def list_report_library(user_id: int | None = None) -> dict:
 
 
 def list_member_watchlist(user_id: int, limit: int = 500) -> list:
+    page = list_member_watchlist_page(user_id, offset=0, limit=limit)
+    return page.get("items") or []
+
+
+def list_member_watchlist_page(
+    user_id: int,
+    *,
+    offset: int = 0,
+    limit: int = 20,
+) -> dict:
+    from cloud_deploy.cloud_api.member_watch_metrics import (
+        DEFAULT_PAGE_SIZE,
+        MAX_MEMBER_WATCHLIST,
+        flatten_watch_row,
+    )
+
+    lim = max(1, min(int(limit or DEFAULT_PAGE_SIZE), MAX_MEMBER_WATCHLIST))
+    off = max(0, int(offset or 0))
     conn = _conn()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
             c.execute("SET search_path TO xhs_monitor, public")
+            c.execute("SELECT COUNT(*) AS c FROM member_watchlist WHERE user_id=%s", (user_id,))
+            total = int((c.fetchone() or {}).get("c") or 0)
             c.execute(
                 """SELECT goods_id, title, store_name, source, meta_json, created_at, updated_at
                    FROM member_watchlist
                    WHERE user_id=%s
                    ORDER BY updated_at DESC
-                   LIMIT %s""",
-                (user_id, limit),
+                   LIMIT %s OFFSET %s""",
+                (user_id, lim, off),
             )
             rows = c.fetchall()
-        out = []
+        items = []
         for r in rows:
-            item = {
-                "goods_id": r["goods_id"],
-                "title": r.get("title") or "",
-                "store_name": r.get("store_name") or "",
-                "source": r.get("source") or "",
-                "created_at": r["created_at"].isoformat() if r.get("created_at") else "",
-                "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else "",
-            }
-            meta = r.get("meta_json")
-            if isinstance(meta, dict):
-                item["meta"] = meta
-            out.append(item)
-        return out
+            flat = flatten_watch_row(r)
+            if r.get("created_at"):
+                flat["created_at"] = r["created_at"].isoformat()
+            if r.get("updated_at"):
+                flat["updated_at"] = r["updated_at"].isoformat()
+            items.append(flat)
+        return {
+            "ok": True,
+            "items": items,
+            "count": len(items),
+            "total": total,
+            "offset": off,
+            "limit": lim,
+            "max_items": MAX_MEMBER_WATCHLIST,
+            "remaining": max(0, MAX_MEMBER_WATCHLIST - total),
+            "page": (off // lim) + 1 if lim else 1,
+            "pages": max(1, (total + lim - 1) // lim) if lim else 1,
+        }
     finally:
         conn.close()
 
 
 def upsert_member_watchlist(user_id: int, items: list, source: str = "") -> dict:
+    from cloud_deploy.cloud_api.member_watch_metrics import MAX_MEMBER_WATCHLIST
+
     if not items:
-        return {"upserted": 0}
+        return {"ok": True, "upserted": 0, "added": 0, "updated": 0, "max_items": MAX_MEMBER_WATCHLIST}
     conn = _conn()
-    upserted = 0
+    added = 0
+    updated = 0
     try:
-        with conn.cursor() as c:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
             c.execute("SET search_path TO xhs_monitor, public")
+            c.execute("SELECT goods_id FROM member_watchlist WHERE user_id=%s", (user_id,))
+            existing = {str(r["goods_id"]) for r in c.fetchall()}
+            incoming_new = []
+            valid = []
+            seen = set()
             for raw in items:
                 if not isinstance(raw, dict):
                     continue
                 gid = str(raw.get("goods_id") or raw.get("product_id") or "").strip()
-                if not gid:
+                if not gid or gid in seen:
                     continue
+                seen.add(gid)
+                valid.append(raw)
+                if gid not in existing:
+                    incoming_new.append(gid)
+            if len(existing) + len(incoming_new) > MAX_MEMBER_WATCHLIST:
+                remain = max(0, MAX_MEMBER_WATCHLIST - len(existing))
+                return {
+                    "ok": False,
+                    "code": "WATCHLIST_CAP_EXCEEDED",
+                    "max_items": MAX_MEMBER_WATCHLIST,
+                    "count": len(existing),
+                    "remaining": remain,
+                    "error": f"监控商品已达上限 {MAX_MEMBER_WATCHLIST} 条（当前 {len(existing)}），请先移出后再加。",
+                }
+            for raw in valid:
+                gid = str(raw.get("goods_id") or raw.get("product_id") or "").strip()
                 title = str(raw.get("title") or raw.get("product_name") or "")[:500]
                 store = str(raw.get("store_name") or "")[:256]
                 src = str(raw.get("source") or source or "")[:128]
                 meta = {
                     k: raw[k]
-                    for k in ("price", "sold", "actual_v1d", "report_id", "report_date")
+                    for k in (
+                        "price", "sold", "sold_num", "actual_v1d", "report_id", "report_date",
+                        "image_url", "cover", "scene_l2", "scene_l3", "sum_delta_7d",
+                        "actual_gr", "actual_vsr", "a_3d", "auto_track",
+                    )
                     if raw.get(k) is not None
                 }
+                is_new = gid not in existing
+                if not is_new:
+                    c.execute(
+                        "SELECT meta_json FROM member_watchlist WHERE user_id=%s AND goods_id=%s",
+                        (user_id, gid),
+                    )
+                    row = c.fetchone()
+                    old = row.get("meta_json") if row else None
+                    if isinstance(old, dict):
+                        merged = dict(old)
+                        merged.update(meta)
+                        meta = merged
                 c.execute(
                     """INSERT INTO member_watchlist
                        (user_id, goods_id, title, store_name, source, meta_json, updated_at)
-                       VALUES (%s,%s,%s,%s,%s,%s,NOW())
+                       VALUES (%s,%s,%s,%s,%s,%s::jsonb,NOW())
                        ON CONFLICT (user_id, goods_id) DO UPDATE SET
-                         title=EXCLUDED.title,
-                         store_name=EXCLUDED.store_name,
+                         title=CASE WHEN EXCLUDED.title<>'' THEN EXCLUDED.title ELSE member_watchlist.title END,
+                         store_name=CASE WHEN EXCLUDED.store_name<>'' THEN EXCLUDED.store_name ELSE member_watchlist.store_name END,
                          source=CASE WHEN EXCLUDED.source<>'' THEN EXCLUDED.source ELSE member_watchlist.source END,
                          meta_json=EXCLUDED.meta_json,
                          updated_at=NOW()""",
-                    (user_id, gid, title, store, src, json.dumps(meta) if meta else None),
+                    (user_id, gid, title, store, src, json.dumps(meta, ensure_ascii=False) if meta else None),
                 )
-                upserted += 1
+                if is_new:
+                    existing.add(gid)
+                    added += 1
+                else:
+                    updated += 1
+            c.execute("SELECT COUNT(*) AS c FROM member_watchlist WHERE user_id=%s", (user_id,))
+            total = int((c.fetchone() or {}).get("c") or 0)
         conn.commit()
-        return {"upserted": upserted}
+        return {
+            "ok": True,
+            "upserted": added + updated,
+            "added": added,
+            "updated": updated,
+            "count": total,
+            "max_items": MAX_MEMBER_WATCHLIST,
+            "remaining": max(0, MAX_MEMBER_WATCHLIST - total),
+        }
     finally:
         conn.close()
 
@@ -2173,6 +2264,110 @@ def delete_member_watchlist(user_id: int, goods_ids: list) -> int:
         return removed
     finally:
         conn.close()
+
+
+def ingest_watch_goods_snaps(rows: list) -> dict:
+    if not rows:
+        return {"ok": True, "upserted": 0}
+    conn = _conn()
+    n = 0
+    try:
+        with conn.cursor() as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            for raw in rows:
+                if not isinstance(raw, dict):
+                    continue
+                gid = str(raw.get("goods_id") or "").strip()
+                day = str(raw.get("snap_date") or raw.get("date") or "")[:10]
+                if not gid or len(day) < 8:
+                    continue
+                try:
+                    sold = int(float(raw.get("sold_num") if raw.get("sold_num") is not None else (raw.get("sold") or 0)))
+                except (TypeError, ValueError):
+                    sold = 0
+                try:
+                    d1 = int(float(raw.get("delta_1d") if raw.get("delta_1d") is not None else (raw.get("delta") or 0)))
+                except (TypeError, ValueError):
+                    d1 = 0
+                try:
+                    price = float(raw.get("price") or 0)
+                except (TypeError, ValueError):
+                    price = 0.0
+                st = str(raw.get("fetch_status") or "ok")[:32]
+                c.execute(
+                    """INSERT INTO watch_goods_snaps
+                       (goods_id, snap_date, sold_num, delta_1d, price, fetch_status, fetched_at)
+                       VALUES (%s,%s::date,%s,%s,%s,%s,NOW())
+                       ON CONFLICT (goods_id, snap_date) DO UPDATE SET
+                         sold_num=EXCLUDED.sold_num,
+                         delta_1d=EXCLUDED.delta_1d,
+                         price=EXCLUDED.price,
+                         fetch_status=EXCLUDED.fetch_status,
+                         fetched_at=NOW()""",
+                    (gid, day, sold, d1, price, st),
+                )
+                n += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True, "upserted": n}
+
+
+def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
+    from cloud_deploy.cloud_api.member_watch_metrics import merge_meta, metrics_from_snaps
+
+    conn = _conn()
+    updated_items = 0
+    touched_users: set[int] = set()
+    gids: list[str] = []
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            if user_id is not None:
+                c.execute(
+                    "SELECT user_id, goods_id, meta_json FROM member_watchlist WHERE user_id=%s",
+                    (int(user_id),),
+                )
+            else:
+                c.execute("SELECT user_id, goods_id, meta_json FROM member_watchlist")
+            watch_rows = c.fetchall()
+            gids = sorted({str(r["goods_id"]) for r in watch_rows})
+            snaps_by: dict[str, list] = {}
+            if gids:
+                c.execute(
+                    """SELECT goods_id, snap_date, sold_num, delta_1d
+                       FROM watch_goods_snaps
+                       WHERE goods_id = ANY(%s)
+                       ORDER BY goods_id, snap_date ASC""",
+                    (gids,),
+                )
+                for sr in c.fetchall():
+                    snaps_by.setdefault(str(sr["goods_id"]), []).append(
+                        {
+                            "snap_date": str(sr["snap_date"])[:10],
+                            "sold_num": int(sr["sold_num"] or 0),
+                            "delta_1d": int(sr["delta_1d"] or 0),
+                        }
+                    )
+            for wr in watch_rows:
+                gid = str(wr["goods_id"])
+                metrics = metrics_from_snaps(snaps_by.get(gid) or [])
+                new_meta = merge_meta(wr.get("meta_json"), metrics)
+                c.execute(
+                    "UPDATE member_watchlist SET meta_json=%s::jsonb, updated_at=NOW() WHERE user_id=%s AND goods_id=%s",
+                    (new_meta, int(wr["user_id"]), gid),
+                )
+                updated_items += 1
+                touched_users.add(int(wr["user_id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "ok": True,
+        "updated_users": len(touched_users),
+        "updated_items": updated_items,
+        "goods_with_snaps": len(gids),
+    }
 
 
 def _fmt_ts(value) -> str | None:

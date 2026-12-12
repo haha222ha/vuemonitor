@@ -951,11 +951,29 @@ def member_library(user: dict = Depends(current_user)):
 
 @app.get("/api/v1/member/watchlist")
 def member_watchlist(
-    limit: int = 500,
+    limit: int = 20,
+    offset: int = 0,
     user: dict = Depends(current_member),
 ):
-    items = db.list_member_watchlist(user["id"], limit=min(max(limit, 1), 2000))
-    return {"items": items, "count": len(items)}
+    """本人监控商品分页；指标由云端对快照做差后写入，只读本账号。"""
+    from cloud_deploy.cloud_api.member_watch_metrics import DEFAULT_PAGE_SIZE, MAX_MEMBER_WATCHLIST
+
+    lim = min(max(int(limit or DEFAULT_PAGE_SIZE), 1), MAX_MEMBER_WATCHLIST)
+    off = max(int(offset or 0), 0)
+    if hasattr(db, "list_member_watchlist_page"):
+        page = db.list_member_watchlist_page(user["id"], offset=off, limit=lim)
+        return page
+    items = db.list_member_watchlist(user["id"], limit=lim)
+    return {
+        "ok": True,
+        "items": items,
+        "count": len(items),
+        "total": len(items),
+        "offset": off,
+        "limit": lim,
+        "max_items": MAX_MEMBER_WATCHLIST,
+        "remaining": max(0, MAX_MEMBER_WATCHLIST - len(items)),
+    }
 
 
 @app.post("/api/v1/member/watchlist")
@@ -966,13 +984,38 @@ def member_watchlist_upsert(body: WatchlistUpsertBody, user: dict = Depends(curr
     if not items:
         raise HTTPException(status_code=400, detail="缺少 goods_ids 或 items")
     result = db.upsert_member_watchlist(user["id"], items, source=body.source or "")
-    return {"message": "收藏已同步", **result}
+    if result.get("ok") is False:
+        raise HTTPException(status_code=400, detail=result.get("error") or "加入失败")
+    return {"message": "监控已同步", **result}
 
 
 @app.delete("/api/v1/member/watchlist")
 def member_watchlist_delete(body: WatchlistDeleteBody, user: dict = Depends(current_member)):
     removed = db.delete_member_watchlist(user["id"], body.goods_ids)
     return {"message": f"已移除 {removed} 项", "removed": removed}
+
+
+class WatchSnapsBody(BaseModel):
+    snaps: list[dict] = Field(default_factory=list, max_length=5000)
+
+
+@app.post("/api/v1/sync/watch-snaps")
+def sync_watch_snaps(body: WatchSnapsBody, _: None = Depends(verify_sync_key)):
+    """本机 apply 后推日销量快照；云端去重存储，供监控指标重算。"""
+    if not hasattr(db, "ingest_watch_goods_snaps"):
+        raise HTTPException(status_code=501, detail="当前库未实现 watch snaps")
+    return db.ingest_watch_goods_snaps(body.snaps or [])
+
+
+@app.post("/api/v1/ops/recompute-watch-metrics")
+def ops_recompute_watch_metrics(
+    user_id: int | None = None,
+    _: None = Depends(verify_sync_key),
+):
+    """云主机定时：只对监控名单相关 snaps 做差，更新各用户可见指标。"""
+    if not hasattr(db, "recompute_member_watch_metrics"):
+        raise HTTPException(status_code=501, detail="当前库未实现指标重算")
+    return db.recompute_member_watch_metrics(user_id=user_id)
 
 
 @app.post("/api/v1/member/feedback")
