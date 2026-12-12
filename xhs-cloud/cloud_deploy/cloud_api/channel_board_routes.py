@@ -1797,6 +1797,18 @@ async def channel_workbench_shortlist_api(request: Request):
     return JSONResponse(payload, status_code=code, headers=_NO_STORE)
 
 
+@router.get("/api/ops-role")
+@router.get("/channel/api/ops-role")
+def channel_ops_role_api(request: Request):
+    """返回当前会话是否为运维管理员（仅运维一门 Cookie 为真；普通会员为假）。"""
+    if not _cookie_ok(request):
+        raise HTTPException(status_code=401, detail="未登录")
+    return JSONResponse(
+        {"ok": True, "is_ops_admin": bool(_ops_cookie_ok(request))},
+        headers={**_NO_STORE, "X-Channel-Board": "1"},
+    )
+
+
 @router.get("/api/goods")
 @router.get("/channel/api/goods")
 def channel_ledger_goods_api(
@@ -1825,10 +1837,12 @@ def channel_ledger_goods_api(
     min_shop_sales: int | None = None,
     max_shop_sales: int | None = None,
     match_scope: str = "goods",
+    saas_type: str = "",
 ):
     """云端底账分页：从静态 shards 出页（成熟 Ledger；禁止默认灌全量）。"""
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
+    is_ops_admin = bool(_ops_cookie_ok(request))
     try:
         from cloud_deploy.cloud_api.channel_board_ledger import query_goods_ledger
 
@@ -1857,6 +1871,8 @@ def channel_ledger_goods_api(
             max_fans=max_fans,
             min_shop_sales=min_shop_sales,
             max_shop_sales=max_shop_sales,
+            saas_type=(saas_type or "") if is_ops_admin else "",
+            include_saas=is_ops_admin,
         )
         if isinstance(payload, dict):
             payload["match_scope"] = "goods"

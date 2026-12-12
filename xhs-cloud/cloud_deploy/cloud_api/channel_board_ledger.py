@@ -26,8 +26,37 @@ _SPARK_LRU_CAP = 4
 _PAGE_LRU_CAP = 16
 _FILTER_ORDER_CAP = 6  # 同筛深翻页复用候选序（禁每次扫 26 万）
 _SHARD_LOAD_WORKERS = 2  # 小机并行降压，避免建旁路/深页尖峰 OOM
-_INDEX_FILE = ".ledger_index_v12.pkl"
-_INDEX_VER = 12  # v12：补 shelf 上架时间真序
+_INDEX_FILE = ".ledger_index_v13.pkl"
+_INDEX_VER = 13  # v13：可SaaS化归类索引（仅运维端查询）
+
+SAAS_LABELS: dict[str, str] = {
+    "doc_gen_tpl": "模板生成",
+    "exam_quiz_sys": "刷题系统",
+    "ai_tool": "AI工具",
+    "calc_table_sys": "台账算价",
+    "app_software": "效率插件",
+}
+_SAAS_EXCLUDE_RE = re.compile(
+    r"(?:直充|代充|账号出租|租号|共享账号|微博\s*·?\s*vip|svip高级会员|腾讯视频|爱奇艺|优酷|芒果tv|b站大会员|网易云|qq音乐|百度网盘会员|迅雷会员|代拍|人工精修|婚纱照精修|情侣旅游跟拍|盲盒|实体书|纸质书)",
+    re.I,
+)
+_SAAS_RULES: list[tuple[str, re.Pattern[str]]] = [
+    ("ai_tool", re.compile(r"(?:AI|智能体|工作流|coze|扣子|dify|提示词|prompt|deepseek|chatgpt|gpt|claude|midjourney|comfyui|换脸|配音|数字人|语音合成|生图|去水印|修图软件)", re.I)),
+    ("calc_table_sys", re.compile(r"(?:excel|wps|自动计算|函数|宏|vba|进销存|记账|财务报表|排班|考勤|薪酬|绩效|报价单|erp|crm|管理台账|甘特图|看板模板)", re.I)),
+    ("app_software", re.compile(r"(?:软件|app|小程序|插件|脚本|爬虫|自动化|工具箱|桌面|客户端|exe|mac版|win版|安卓版|ios版|激活码|api|saas|系统源码|源码)", re.I)),
+    ("doc_gen_tpl", re.compile(r"(?:简历模板|ppt模板|合同模板|标书|流程图|思维导图|xmind|notion|飞书|多维表格|obsidian|手账模板|排版|生成器|一键生成)", re.I)),
+    ("exam_quiz_sys", re.compile(r"(?:题库|刷题|模拟考试|在线测试|答题|真题|押题|背诵|记忆卡|anki|单词|四六级|考研|考公|教资|一建|二建|驾考|计算机二级|软考)", re.I)),
+]
+
+
+def classify_saas_title(title: str) -> str:
+    t = str(title or "").strip()
+    if not t or _SAAS_EXCLUDE_RE.search(t):
+        return ""
+    for key, rx in _SAAS_RULES:
+        if rx.search(t):
+            return key
+    return ""
 _LEAN_PROJECTION = "lean"
 # v3：比货目录补 shelf_time / shop_sales / fans_count / shop_fans
 # v4：店粉/店销归一整数（fans_n / shop_sales_n）便于筛选
@@ -220,6 +249,7 @@ def _build_index(latest: str) -> dict[str, Any]:
     carry: list[float] = []
     days_n: list[int] = []
     shelf_ts: list[int] = []
+    saas_types: list[str] = []
     shard_of: list[int] = []
     local_of: list[int] = []
     gid_to_pos: dict[str, int] = {}
@@ -321,6 +351,7 @@ def _build_index(latest: str) -> dict[str, Any]:
             carry.append(carry_i)
             days_n.append(days_i)
             shelf_ts.append(_parse_shelf_ts(it))
+            saas_types.append(classify_saas_title(str(it.get("title") or it.get("name") or "")))
             shard_of.append(si)
             local_of.append(li)
 
@@ -428,6 +459,7 @@ def _build_index(latest: str) -> dict[str, Any]:
         "carry": carry,
         "days_n": days_n,
         "shelf_ts": shelf_ts,
+        "saas_types": saas_types,
         "shard_of": shard_of,
         "local_of": local_of,
         "gid_to_pos": gid_to_pos,
@@ -855,6 +887,7 @@ def _filtered_order(
     max_fans: int | None = None,
     min_shop_sales: int | None = None,
     max_shop_sales: int | None = None,
+    saas_type: str = "",
 ) -> list[int]:
     """有筛时缓存候选序；无筛直接返回 orders 引用（禁止 list 全拷）。"""
     orders = idx.get("orders") or {}
@@ -864,6 +897,9 @@ def _filtered_order(
     signal = (signal or "").strip().lower()
     if signal not in ("burst", "accel", "climb"):
         signal = ""
+    saas_type = (saas_type or "").strip().lower()
+    if saas_type not in ("all", *SAAS_LABELS.keys()):
+        saas_type = ""
     if (
         not q
         and not scene_l2
@@ -872,6 +908,7 @@ def _filtered_order(
         and not only_low_ip
         and not signal
         and not daily_only
+        and not saas_type
         and min_sold is None
         and max_sold is None
         and min_price is None
@@ -893,6 +930,7 @@ def _filtered_order(
         f"|gr={min_gr}|a3={min_a3}"
         f"|fans={min_fans}-{max_fans}|ss={min_shop_sales}-{max_shop_sales}"
         f"|ip={'low' if only_low_ip else ''}|sig={signal}|day={'1' if daily_only else ''}"
+        f"|saas={saas_type}"
     )
     hit = _lru_get(_FILTER_ORDER_LRU, fkey)
     if hit is not None:
@@ -912,6 +950,7 @@ def _filtered_order(
     fans_arr = idx.get("fans_n") or []
     shop_sales_arr = idx.get("shop_sales_n") or []
     ips = idx.get("ip_risks") or []
+    saas_arr = idx.get("saas_types") or []
     none_keys = ("(未划分)", "未划分", "_none", "unclassified")
     none_l3 = ("(未标L3)", "未标L3", "_none_l3", "未细分")
     low_ip = ("L0", "L1")
@@ -991,6 +1030,13 @@ def _filtered_order(
                 continue
         if signal and not _match_signal(idx, i, signal):
             continue
+        if saas_type:
+            st_val = (saas_arr[i] if i < len(saas_arr) else "") or ""
+            if saas_type == "all":
+                if not st_val:
+                    continue
+            elif st_val != saas_type:
+                continue
         order.append(i)
     if direction == "asc":
         order.reverse()
@@ -1190,6 +1236,8 @@ def query_goods_ledger(
     max_fans: int | None = None,
     min_shop_sales: int | None = None,
     max_shop_sales: int | None = None,
+    saas_type: str = "",
+    include_saas: bool = False,
 ) -> dict[str, Any]:
     limit = max(1, min(int(limit or 50), 200))
     offset = max(0, int(offset or 0))
@@ -1221,6 +1269,10 @@ def query_goods_ledger(
         min_gr = None
     only_low_ip = bool(only_low_ip)
     daily_only = bool(daily_only)
+    include_saas = bool(include_saas)
+    saas_type = (saas_type or "").strip().lower() if include_saas else ""
+    if saas_type not in ("all", *SAAS_LABELS.keys()):
+        saas_type = ""
     replica = (replica or "all").strip().lower() or "all"
     # 列表恒 lean；fields 仅作契约标记（禁回肥字段）
     fields = (fields or "lean").strip().lower() or "lean"
@@ -1233,6 +1285,7 @@ def query_goods_ledger(
         f"|fans={min_fans}-{max_fans}|ss={min_shop_sales}-{max_shop_sales}"
         f"|ip={'low' if only_low_ip else ''}"
         f"|sig={signal}|day={'1' if daily_only else ''}"
+        f"|saas={saas_type}|sv={'1' if include_saas else '0'}"
         f"|sp={1 if with_sparks else 0}|f={fields}"
     )
     hit = _lru_get(_PAGE_LRU, cache_key)
@@ -1260,6 +1313,7 @@ def query_goods_ledger(
         max_fans=max_fans,
         min_shop_sales=min_shop_sales,
         max_shop_sales=max_shop_sales,
+        saas_type=saas_type,
     )
     total = len(order)
     page_pos = order[offset : offset + limit]
@@ -1270,6 +1324,15 @@ def query_goods_ledger(
         prev_offset = 0
 
     out_items = _rows_for_positions(idx, list(page_pos))
+    if include_saas and out_items:
+        saas_arr = idx.get("saas_types") or []
+        for row_i, pos in enumerate(page_pos):
+            if row_i >= len(out_items):
+                break
+            st_val = saas_arr[pos] if 0 <= pos < len(saas_arr) else ""
+            if st_val:
+                out_items[row_i]["saas_type"] = st_val
+                out_items[row_i]["saas_label"] = SAAS_LABELS.get(st_val, st_val)
     series: dict[str, Any] = {}
     if with_sparks and out_items:
         latest = idx["latest"]
