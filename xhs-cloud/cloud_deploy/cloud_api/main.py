@@ -995,6 +995,99 @@ def member_watchlist_delete(body: WatchlistDeleteBody, user: dict = Depends(curr
     return {"message": f"已移除 {removed} 项", "removed": removed}
 
 
+def _member_manual_run_state_path(user_id: int) -> str:
+    from cloud_deploy.cloud_api.config import get_settings
+
+    d = os.path.join(get_settings().xhs_data_dir, "web_bf", "member_manual_run")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"u_{int(user_id)}.json")
+
+
+def _member_manual_done_today(user_id: int) -> tuple[bool, str]:
+    p = _member_manual_run_state_path(user_id)
+    today = datetime.now().strftime("%Y-%m-%d")
+    if not os.path.isfile(p):
+        return False, ""
+    try:
+        import json as _j
+
+        raw = _j.loads(open(p, encoding="utf-8").read())
+        d = str((raw or {}).get("date") or "")[:10]
+        return (d == today), str((raw or {}).get("at") or "")
+    except Exception:
+        return False, ""
+
+
+@app.get("/api/v1/member/watchlist/schedule-status")
+def member_watchlist_schedule_status(user: dict = Depends(current_member)):
+    done_today, run_at = _member_manual_done_today(int(user["id"]))
+    return {
+        "ok": True,
+        "enabled": True,
+        "hhmm": "09:15",
+        "manual_run_done_today": done_today,
+        "manual_run_at": run_at,
+        "workers_cap": 3,
+        "scheme": "1x3",
+    }
+
+
+@app.post("/api/v1/member/watchlist/run-today")
+def member_watchlist_run_today(user: dict = Depends(current_member)):
+    """会员手动「立即更新今日」：每日限用 1 次，直接置顶入队 user_watch (1x3, workers<=3)。"""
+    uid = int(user["id"])
+    done_today, run_at = _member_manual_done_today(uid)
+    if done_today:
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "MANUAL_RUN_USED_TODAY",
+                "manual_run_done_today": True,
+                "manual_run_at": run_at,
+                "error": "当天已经使用完毕，今日定时更新已标记为已完成",
+            },
+            status_code=400,
+        )
+    from cloud_deploy.cloud_api import web_bf_store
+
+    items = db.list_member_watchlist(uid, limit=100)
+    gids = [
+        str(it.get("goods_id") or "").strip()
+        for it in (items or [])
+        if it.get("auto_track", True) is not False and len(str(it.get("goods_id") or "").strip()) == 24
+    ]
+    if not gids:
+        return {"ok": False, "error": "当前没有开启自动更新的监控商品"}
+    res = web_bf_store.enqueue_batch(
+        gids[:100],
+        scheme="1x3",
+        workers=3,
+        rotate_every=0,
+        queue_mode="user_watch",
+        ttl_sec=43200,
+        note=f"member_manual u={uid} n={len(gids)}",
+    )
+    if res.get("ok"):
+        import json as _j
+
+        now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        today = now_s[:10]
+        p = _member_manual_run_state_path(uid)
+        with open(p, "w", encoding="utf-8") as f:
+            _j.dump({"date": today, "at": now_s, "n": len(gids)}, f, ensure_ascii=False)
+        return {
+            "ok": True,
+            "enqueued_ids": len(gids),
+            "due_n": len(gids),
+            "workers": 3,
+            "queue_mode": "user_watch",
+            "manual_run_done_today": True,
+            "manual_run_at": now_s,
+            "batch_id": res.get("batch_id"),
+        }
+    return JSONResponse({"ok": False, "error": res.get("error") or "入队失败"}, status_code=400)
+
+
 class WatchSnapsBody(BaseModel):
     snaps: list[dict] = Field(default_factory=list, max_length=5000)
 

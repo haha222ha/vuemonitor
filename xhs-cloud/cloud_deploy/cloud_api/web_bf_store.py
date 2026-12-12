@@ -260,16 +260,21 @@ def status_summary() -> dict[str, Any]:
         batches = q.setdefault("batches", {})
         expired = _expire_stale(batches)
         counts = {"pending": 0, "claimed": 0, "done": 0, "other": 0}
+        by_mode: dict[str, dict[str, int]] = {}
         batch_brief: list[dict[str, Any]] = []
         for bid, b in batches.items():
             if not isinstance(b, dict):
                 continue
             st = str(b.get("status") or "other")
+            qm = str(b.get("queue_mode") or "mixed").strip().lower() or "mixed"
             counts[st if st in counts else "other"] += 1
+            m_bucket = by_mode.setdefault(qm, {"pending": 0, "claimed": 0, "done": 0, "other": 0})
+            m_bucket[st if st in m_bucket else "other"] += 1
             batch_brief.append(
                 {
                     "batch_id": bid,
                     "status": st,
+                    "queue_mode": qm,
                     "n": int(b.get("n") or 0),
                     "ttl_sec": int(b.get("ttl_sec") or 0),
                     "lease_mode": _lease_mode_of(b) if st == "claimed" else str(b.get("lease_mode") or ""),
@@ -300,6 +305,7 @@ def status_summary() -> dict[str, Any]:
             "ok": True,
             "updated_at": q.get("updated_at") or "",
             "queue": counts,
+            "by_mode": by_mode,
             "results": res_counts,
             "batch_n": len(batches),
             "expired_ttl": expired,
@@ -597,7 +603,7 @@ def enqueue_batch(
             "batch_id": bid,
             "status": "pending",
             "scheme": str(scheme or "1x3"),
-            "workers": int(workers or 3),
+            "workers": max(1, min(int(workers or 3), 3)),
             "rotate_every": int(rotate_every or 0),
             "queue_mode": str(queue_mode or "mixed"),
             "ttl_sec": int(ttl_use),
@@ -774,20 +780,35 @@ def claim_batch(
             ]
             pending.sort(key=lambda x: x[0])
             if prefer:
-                # 按 prefer_modes 顺序置顶（用户盯货 user_watch 须排最前）
+                # 硬约束：除 Mac 专用 board_refresh 外，只要队列有 user_watch 必须绝对置顶优先
+                eff_prefer = list(prefer)
+                if eff_prefer != ["board_refresh"] and "user_watch" not in eff_prefer:
+                    eff_prefer = ["user_watch"] + eff_prefer
                 by_mode: dict[str, list[tuple[str, str, dict]]] = {}
                 for item in pending:
                     qm = str(item[2].get("queue_mode") or "").strip().lower() or "mixed"
                     by_mode.setdefault(qm, []).append(item)
-                for mode in prefer:
+                for mode in eff_prefer:
                     cands = by_mode.get(mode) or []
                     if cands:
                         _c, bid, row = cands[0]
                         picked = (bid, row)
                         break
             elif pending:
-                _c, bid, row = pending[0]
-                picked = (bid, row)
+                # 未指定 prefer_modes 时仍保证 user_watch 绝对置顶，hot_tail 垫后
+                by_mode_def: dict[str, list[tuple[str, str, dict]]] = {}
+                for item in pending:
+                    qm = str(item[2].get("queue_mode") or "").strip().lower() or "mixed"
+                    by_mode_def.setdefault(qm, []).append(item)
+                for mode in ("user_watch", "board_refresh", "mixed", "hot_tail"):
+                    cands = by_mode_def.get(mode) or []
+                    if cands:
+                        _c, bid, row = cands[0]
+                        picked = (bid, row)
+                        break
+                if picked is None:
+                    _c, bid, row = pending[0]
+                    picked = (bid, row)
 
         if picked is None:
             # 无 pending：从全量 lap 池自切一块再领（仅当未限制 mode，或允许 board_refresh）
