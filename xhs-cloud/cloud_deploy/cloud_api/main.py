@@ -2085,6 +2085,20 @@ class WebBfDropPendingBody(BaseModel):
     keep_claimed: bool = True
 
 
+class WebBfLapSeedBody(BaseModel):
+    goods_ids: list[str] = Field(default_factory=list)
+    lap_id: str = ""
+    replace: bool = True
+    append: bool = False
+    final: bool = True
+    chunk: int = 20000
+    scheme: str = "1x3"
+    workers: int = 3
+    queue_mode: str = "board_refresh"
+    ttl_sec: int = 43200
+    note: str = ""
+
+
 @app.get("/api/v1/sync/web-bf-status")
 @app.get("/api/v1/sync/web-bf-queue")
 def sync_web_bf_status(_: None = Depends(verify_sync_key)):
@@ -2099,6 +2113,34 @@ def sync_web_bf_inflight_ids(_: None = Depends(verify_sync_key)):
     from cloud_deploy.cloud_api import web_bf_store as wbf
 
     return wbf.inflight_goods_ids()
+
+
+@app.get("/api/v1/sync/web-bf-lap-status")
+def sync_web_bf_lap_status(_: None = Depends(verify_sync_key)):
+    """全量盯梢圈进度（池 cursor / 是否采完）。"""
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.lap_status()
+
+
+@app.post("/api/v1/sync/web-bf-lap-seed")
+def sync_web_bf_lap_seed(body: WebBfLapSeedBody, _: None = Depends(verify_sync_key)):
+    """本机一次（可分卷）上传 keep 全量 ID；claim 时空队列自切批。"""
+    from cloud_deploy.cloud_api import web_bf_store as wbf
+
+    return wbf.seed_lap_pool(
+        body.goods_ids,
+        lap_id=body.lap_id or "",
+        replace=bool(body.replace),
+        append=bool(body.append),
+        final=bool(body.final),
+        chunk=int(body.chunk or 20000),
+        scheme=body.scheme,
+        workers=body.workers,
+        queue_mode=body.queue_mode,
+        ttl_sec=body.ttl_sec,
+        note=body.note,
+    )
 
 
 @app.post("/api/v1/sync/web-bf-enqueue")

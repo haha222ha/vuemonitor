@@ -37,6 +37,14 @@ def _results_index_path() -> str:
     return os.path.join(_root(), "results_index.json")
 
 
+def _lap_pool_path() -> str:
+    """全量盯梢圈 ID 池：本机一次 seed，claim 时空队列时自切 2 万批。"""
+    return os.path.join(_root(), "lap_pool.json")
+
+
+DEFAULT_LAP_CHUNK = 20000
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -47,6 +55,27 @@ def _empty_queue() -> dict[str, Any]:
 
 def _empty_index() -> dict[str, Any]:
     return {"version": 1, "updated_at": "", "results": {}}
+
+
+def _empty_lap_pool() -> dict[str, Any]:
+    return {
+        "version": 1,
+        "updated_at": "",
+        "lap_id": "",
+        "status": "idle",  # idle|running|done
+        "goods_ids": [],
+        "n": 0,
+        "cursor": 0,
+        "chunk": DEFAULT_LAP_CHUNK,
+        "batches_cut": 0,
+        "scheme": "1x3",
+        "workers": 3,
+        "queue_mode": "board_refresh",
+        "ttl_sec": 43200,
+        "note": "",
+        "seeded_at": "",
+        "finished_at": "",
+    }
 
 
 def _load_json(path: str, empty: dict[str, Any]) -> dict[str, Any]:
@@ -266,6 +295,7 @@ def status_summary() -> dict[str, Any]:
                 st = "pending"
             res_counts[st if st in res_counts else "other"] += 1
         _save_json(_queue_path(), q)
+        pool = _load_json(_lap_pool_path(), _empty_lap_pool())
         return {
             "ok": True,
             "updated_at": q.get("updated_at") or "",
@@ -274,6 +304,7 @@ def status_summary() -> dict[str, Any]:
             "batch_n": len(batches),
             "expired_ttl": expired,
             "batches": batch_brief[:30],
+            "lap": _lap_brief(pool, queue_counts=counts),
         }
 
 
@@ -318,6 +349,204 @@ def inflight_goods_ids() -> dict[str, Any]:
             "expired_requeued": int(expired or 0),
             "updated_at": _now(),
         }
+
+
+def _lap_brief(pool: dict[str, Any], *, queue_counts: dict[str, Any] | None = None) -> dict[str, Any]:
+    n = int(pool.get("n") or 0)
+    cur = int(pool.get("cursor") or 0)
+    remain = max(0, n - cur)
+    st = str(pool.get("status") or "idle")
+    q = queue_counts or {}
+    pending = int(q.get("pending") or 0)
+    claimed = int(q.get("claimed") or 0)
+    complete = bool(st == "done" or (st == "running" and remain <= 0 and pending <= 0 and claimed <= 0))
+    return {
+        "lap_id": str(pool.get("lap_id") or ""),
+        "status": "done" if complete and st != "idle" else st,
+        "n": n,
+        "cursor": cur,
+        "remain": remain,
+        "chunk": int(pool.get("chunk") or DEFAULT_LAP_CHUNK),
+        "batches_cut": int(pool.get("batches_cut") or 0),
+        "queue_mode": str(pool.get("queue_mode") or "board_refresh"),
+        "seeded_at": str(pool.get("seeded_at") or ""),
+        "finished_at": str(pool.get("finished_at") or ""),
+        "complete": complete,
+        "pending": pending,
+        "claimed": claimed,
+        "note": str(pool.get("note") or "")[:200],
+    }
+
+
+def lap_status() -> dict[str, Any]:
+    with _lock:
+        pool = _load_json(_lap_pool_path(), _empty_lap_pool())
+        q = _load_json(_queue_path(), _empty_queue())
+        batches = q.setdefault("batches", {})
+        _expire_stale(batches)
+        counts = {"pending": 0, "claimed": 0, "done": 0, "other": 0}
+        for b in batches.values():
+            if not isinstance(b, dict):
+                continue
+            st = str(b.get("status") or "other")
+            counts[st if st in counts else "other"] += 1
+        brief = _lap_brief(pool, queue_counts=counts)
+        # 自动标 done（池耗尽且无在途）
+        if (
+            str(pool.get("status") or "") == "running"
+            and brief.get("complete")
+            and int(pool.get("n") or 0) > 0
+        ):
+            pool["status"] = "done"
+            pool["finished_at"] = pool.get("finished_at") or _now()
+            _save_json(_lap_pool_path(), pool)
+            brief = _lap_brief(pool, queue_counts=counts)
+        return {"ok": True, "lap": brief, "updated_at": _now()}
+
+
+def seed_lap_pool(
+    goods_ids: list[str],
+    *,
+    lap_id: str = "",
+    replace: bool = True,
+    append: bool = False,
+    chunk: int = DEFAULT_LAP_CHUNK,
+    scheme: str = "1x3",
+    workers: int = 3,
+    queue_mode: str = "board_refresh",
+    ttl_sec: int = 43200,
+    note: str = "",
+    final: bool = True,
+) -> dict[str, Any]:
+    """本机一次（或分卷）上传全量 keep ID。
+
+    - replace=True：新开圈，覆盖池并 cursor=0
+    - append=True：同 lap_id 追加 ID（分卷上传）；final=True 后 status=running
+    """
+    incoming: list[str] = []
+    seen_in: set[str] = set()
+    for g in goods_ids or []:
+        gid = str(g or "").strip()
+        if len(gid) != 24 or gid in seen_in:
+            continue
+        seen_in.add(gid)
+        incoming.append(gid)
+    if not incoming and replace:
+        return {"ok": False, "error": "empty_goods_ids"}
+
+    with _lock:
+        os.makedirs(_root(), exist_ok=True)
+        old = _load_json(_lap_pool_path(), _empty_lap_pool())
+        lid = str(lap_id or "").strip() or (
+            f"lap-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+        )
+        do_append = bool(append) and (not replace) and str(old.get("lap_id") or "") == lid
+        if do_append:
+            ids = list(old.get("goods_ids") or [])
+            have = {str(x).strip() for x in ids}
+            added = 0
+            for g in incoming:
+                if g not in have:
+                    ids.append(g)
+                    have.add(g)
+                    added += 1
+            cursor = int(old.get("cursor") or 0)
+            batches_cut = int(old.get("batches_cut") or 0)
+            seeded_at = str(old.get("seeded_at") or _now())
+        else:
+            ids = list(incoming)
+            added = len(ids)
+            cursor = 0
+            batches_cut = 0
+            seeded_at = _now()
+
+        chunk_use = max(1000, int(chunk or DEFAULT_LAP_CHUNK))
+        pool = {
+            "version": 1,
+            "lap_id": lid,
+            "status": "running" if final else "seeding",
+            "goods_ids": ids,
+            "n": len(ids),
+            "cursor": cursor,
+            "chunk": chunk_use,
+            "batches_cut": batches_cut,
+            "scheme": str(scheme or "1x3"),
+            "workers": int(workers or 3),
+            "queue_mode": str(queue_mode or "board_refresh"),
+            "ttl_sec": int(ttl_sec or 43200),
+            "note": str(note or "")[:300],
+            "seeded_at": seeded_at,
+            "finished_at": "",
+        }
+        _save_json(_lap_pool_path(), pool)
+        return {
+            "ok": True,
+            "lap_id": lid,
+            "n": len(ids),
+            "added": added,
+            "chunk": chunk_use,
+            "status": pool["status"],
+            "final": bool(final),
+            "appended": bool(do_append),
+        }
+
+
+def _materialize_lap_chunk_locked(
+    batches: dict[str, Any],
+    pool: dict[str, Any],
+) -> tuple[str, dict[str, Any]] | None:
+    """从 lap 池切一块写入 pending；调用方已持 _lock。"""
+    if str(pool.get("status") or "") != "running":
+        return None
+    ids_all = list(pool.get("goods_ids") or [])
+    n = len(ids_all)
+    cur = int(pool.get("cursor") or 0)
+    if cur >= n or n <= 0:
+        pool["status"] = "done"
+        pool["finished_at"] = pool.get("finished_at") or _now()
+        _save_json(_lap_pool_path(), pool)
+        return None
+    chunk = max(1000, int(pool.get("chunk") or DEFAULT_LAP_CHUNK))
+    slice_ids = [str(x).strip() for x in ids_all[cur : cur + chunk] if str(x).strip()]
+    if not slice_ids:
+        pool["cursor"] = n
+        pool["status"] = "done"
+        pool["finished_at"] = _now()
+        _save_json(_lap_pool_path(), pool)
+        return None
+    bid = f"wbf-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    n_ids = len(slice_ids)
+    ttl_use = max(DEFAULT_COMPAT_GRACE_SEC, int(pool.get("ttl_sec") or 43200))
+    row: dict[str, Any] = {
+        "batch_id": bid,
+        "status": "pending",
+        "scheme": str(pool.get("scheme") or "1x3"),
+        "workers": int(pool.get("workers") or 3),
+        "rotate_every": 0,
+        "queue_mode": str(pool.get("queue_mode") or "board_refresh"),
+        "ttl_sec": int(ttl_use),
+        "goods_ids": slice_ids,
+        "n": n_ids,
+        "created_at": _now(),
+        "claimed_by": "",
+        "claimed_at": "",
+        "expires_at": "",
+        "expires_ts": 0,
+        "note": f"lap_auto {pool.get('lap_id')} cursor={cur}+{n_ids}",
+        "lap_id": str(pool.get("lap_id") or ""),
+        "lease_mode": "heartbeat",
+        "idle_grace_sec": DEFAULT_IDLE_GRACE_SEC,
+        "compat_grace_sec": int(ttl_use),
+        "abs_max_sec": DEFAULT_ABS_MAX_SEC,
+    }
+    batches[bid] = row
+    pool["cursor"] = cur + n_ids
+    pool["batches_cut"] = int(pool.get("batches_cut") or 0) + 1
+    if pool["cursor"] >= n:
+        # 池切完，等在途结案后 lap_status 标 done
+        pass
+    _save_json(_lap_pool_path(), pool)
+    return bid, row
 
 
 def enqueue_batch(
@@ -530,6 +759,13 @@ def claim_batch(
             if pending:
                 _c, bid, row = pending[0]
                 picked = (bid, row)
+
+        if picked is None:
+            # 无 pending：从全量 lap 池自切一块再领
+            pool = _load_json(_lap_pool_path(), _empty_lap_pool())
+            cut = _materialize_lap_chunk_locked(batches, pool)
+            if cut is not None:
+                picked = cut
 
         if picked is None:
             _save_json(_queue_path(), q)
