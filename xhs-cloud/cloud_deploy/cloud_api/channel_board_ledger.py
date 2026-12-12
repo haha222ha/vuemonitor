@@ -26,8 +26,8 @@ _SPARK_LRU_CAP = 4
 _PAGE_LRU_CAP = 16
 _FILTER_ORDER_CAP = 6  # 同筛深翻页复用候选序（禁每次扫 26 万）
 _SHARD_LOAD_WORKERS = 2  # 小机并行降压，避免建旁路/深页尖峰 OOM
-_INDEX_FILE = ".ledger_index_v11.pkl"
-_INDEX_VER = 11  # v11：补 carry / days 真序（禁用 sall 冒充收录天数；综合评分不再掉进 s7）
+_INDEX_FILE = ".ledger_index_v12.pkl"
+_INDEX_VER = 12  # v12：补 shelf 上架时间真序
 _LEAN_PROJECTION = "lean"
 # v3：比货目录补 shelf_time / shop_sales / fans_count / shop_fans
 # v4：店粉/店销归一整数（fans_n / shop_sales_n）便于筛选
@@ -173,6 +173,26 @@ def _lean_row(it: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _parse_shelf_ts(it: dict[str, Any]) -> int:
+    raw = str(it.get("shelf_time") or it.get("on_shelf_time") or "").strip()
+    if not raw or raw in ("-", "—", "None", "null"):
+        return 0
+    if raw.isdigit() and len(raw) in (10, 13):
+        val = int(raw)
+        return val // 1000 if len(raw) == 13 else val
+    import re
+    from datetime import datetime, timezone
+
+    m = re.search(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})", raw)
+    if m:
+        try:
+            dt = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=timezone.utc)
+            return int(dt.timestamp())
+        except ValueError:
+            return 0
+    return 0
+
+
 def _build_index(latest: str) -> dict[str, Any]:
     """只建排序用 scalar，不堆积 lean 行。"""
     names, per = _shard_paths(latest)
@@ -199,6 +219,7 @@ def _build_index(latest: str) -> dict[str, Any]:
     shop_sales_delta_30d: list[float] = []
     carry: list[float] = []
     days_n: list[int] = []
+    shelf_ts: list[int] = []
     shard_of: list[int] = []
     local_of: list[int] = []
     gid_to_pos: dict[str, int] = {}
@@ -299,6 +320,7 @@ def _build_index(latest: str) -> dict[str, Any]:
             shop_sales_delta_30d.append(-1e18 if ssd30_i is None else ssd30_i)
             carry.append(carry_i)
             days_n.append(days_i)
+            shelf_ts.append(_parse_shelf_ts(it))
             shard_of.append(si)
             local_of.append(li)
 
@@ -373,6 +395,9 @@ def _build_index(latest: str) -> dict[str, Any]:
     order_days = sorted(
         range(n), key=lambda i: (days_n[i], d7[i], sold[i]), reverse=True
     )
+    order_shelf = sorted(
+        range(n), key=lambda i: (shelf_ts[i], d7[i], sold[i]), reverse=True
+    )
 
     return {
         "ver": _INDEX_VER,
@@ -402,6 +427,7 @@ def _build_index(latest: str) -> dict[str, Any]:
         "shop_sales_delta_30d": shop_sales_delta_30d,
         "carry": carry,
         "days_n": days_n,
+        "shelf_ts": shelf_ts,
         "shard_of": shard_of,
         "local_of": local_of,
         "gid_to_pos": gid_to_pos,
@@ -431,6 +457,7 @@ def _build_index(latest: str) -> dict[str, Any]:
             "carry": order_carry,
             "carry_score": order_carry,
             "days": order_days,
+            "shelf": order_shelf,
             "last": order_s7,
             "first": order_s7,
             "first_snap": order_s7,
@@ -802,6 +829,8 @@ def _coerce_sort_key_dir(raw: str) -> tuple[str, str]:
         key = "da15"
     elif key in ("days", "days_tracked"):
         key = "days"
+    elif key in ("shelf", "shelf_time", "on_shelf_time"):
+        key = "shelf"
     return key, direction
 
 
