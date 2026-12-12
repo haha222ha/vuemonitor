@@ -1704,18 +1704,23 @@ async def channel_workbench_shortlist_api(request: Request):
     if not isinstance(body, dict):
         body = {}
     action = str(body.get("action") or "add").strip().lower()
-    if action == "remove":
+    if action in ("remove", "batch_remove"):
+        gids = body.get("goods_ids") if isinstance(body.get("goods_ids"), list) else []
         gid = str(body.get("goods_id") or "").strip()
+        if gid and gid not in gids:
+            gids = [gid] + list(gids)
+        gids = [str(g).strip() for g in gids if str(g).strip()]
         if member is not None and hasattr(db, "delete_member_watchlist"):
-            removed = db.delete_member_watchlist(int(member["id"]), [gid] if gid else [])
-            # 兼容旧文件桶，顺带清一下
-            try:
-                wbs.remove_item(owner, gid)
-            except Exception:
-                pass
+            removed = db.delete_member_watchlist(int(member["id"]), gids)
+            for g in gids:
+                try:
+                    wbs.remove_item(owner, g)
+                except Exception:
+                    pass
             payload = {
                 "ok": True,
-                "removed": gid if removed else None,
+                "removed": gids[0] if len(gids) == 1 and removed else None,
+                "removed_count": int(removed or 0),
                 "count": None,
                 "store": "member_watchlist",
             }
@@ -1724,7 +1729,26 @@ async def channel_workbench_shortlist_api(request: Request):
                 payload["count"] = int(page.get("total") or 0)
                 payload["remaining"] = max(0, MAX_MEMBER_WATCHLIST - int(page.get("total") or 0))
         else:
-            payload = wbs.remove_item(owner, gid)
+            last_res: dict = {"ok": True, "removed_count": 0}
+            for g in gids:
+                r = wbs.remove_item(owner, g)
+                if r.get("ok"):
+                    last_res["removed_count"] = int(last_res.get("removed_count") or 0) + 1
+                last_res["count"] = r.get("count")
+            payload = last_res
+    elif action in ("toggle_track", "batch_track"):
+        gids = body.get("goods_ids") if isinstance(body.get("goods_ids"), list) else []
+        gid = str(body.get("goods_id") or "").strip()
+        if gid and gid not in gids:
+            gids = [gid] + list(gids)
+        gids = [str(g).strip() for g in gids if str(g).strip()]
+        auto_track = bool(body.get("auto_track", True))
+        if member is not None and hasattr(db, "upsert_member_watchlist"):
+            rows_upd = [{"goods_id": g, "auto_track": auto_track} for g in gids]
+            payload = db.upsert_member_watchlist(int(member["id"]), rows_upd, source="toggle_track")
+            payload["store"] = "member_watchlist"
+        else:
+            payload = {"ok": True, "auto_track": auto_track, "updated_count": len(gids)}
     else:
         rows = body.get("items")
         if not isinstance(rows, list):
