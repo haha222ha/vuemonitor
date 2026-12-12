@@ -1035,15 +1035,70 @@ def _member_manual_done_today(user_id: int) -> tuple[bool, str]:
 
 @app.get("/api/v1/member/watchlist/schedule-status")
 def member_watchlist_schedule_status(user: dict = Depends(current_member)):
-    done_today, run_at = _member_manual_done_today(int(user["id"]))
+    import json as _j
+
+    uid = int(user["id"])
+    done_today, run_at = _member_manual_done_today(uid)
+    enabled = True
+    hhmm = "09:15"
+    p = _member_manual_run_state_path(uid) + ".cfg.json"
+    try:
+        if os.path.isfile(p):
+            cfg = _j.loads(open(p, encoding="utf-8").read())
+            if isinstance(cfg, dict):
+                if "enabled" in cfg:
+                    enabled = bool(cfg["enabled"])
+                if cfg.get("hhmm"):
+                    hhmm = str(cfg["hhmm"])[:5]
+    except Exception:
+        pass
     return {
         "ok": True,
-        "enabled": True,
-        "hhmm": "09:15",
+        "enabled": enabled,
+        "hhmm": hhmm,
         "manual_run_done_today": done_today,
         "manual_run_at": run_at,
         "workers_cap": 3,
         "scheme": "1x3",
+    }
+
+
+@app.post("/api/v1/member/watchlist/schedule")
+async def member_watchlist_schedule_save(request: Request, user: dict = Depends(current_member)):
+    import json as _j
+
+    uid = int(user["id"])
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    p = _member_manual_run_state_path(uid) + ".cfg.json"
+    cur = {"enabled": True, "hhmm": "09:15"}
+    try:
+        if os.path.isfile(p):
+            old = _j.loads(open(p, encoding="utf-8").read())
+            if isinstance(old, dict):
+                cur.update(old)
+    except Exception:
+        pass
+    if "enabled" in body:
+        cur["enabled"] = bool(body["enabled"])
+    if body.get("hhmm"):
+        cur["hhmm"] = str(body["hhmm"])[:5]
+    try:
+        with open(p, "w", encoding="utf-8") as f:
+            _j.dump(cur, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"保存失败: {e}"}, status_code=500)
+    done_today, run_at = _member_manual_done_today(uid)
+    return {
+        "ok": True,
+        "enabled": bool(cur.get("enabled", True)),
+        "hhmm": str(cur.get("hhmm") or "09:15"),
+        "manual_run_done_today": done_today,
+        "manual_run_at": run_at,
     }
 
 

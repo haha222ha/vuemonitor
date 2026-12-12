@@ -1896,8 +1896,12 @@ async def channel_watchlist_schedule_api(request: Request):
     if "cloud_enqueue" in body:
         cur["cloud_enqueue"] = bool(body["cloud_enqueue"])
     cur["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    with open(sched_path, "w", encoding="utf-8") as f:
-        json.dump(cur, f, ensure_ascii=False, indent=2)
+    try:
+        with open(sched_path, "w", encoding="utf-8") as f:
+            json.dump(cur, f, ensure_ascii=False, indent=2)
+    except OSError:
+        with open("/tmp/xhs_watch_schedule.json", "w", encoding="utf-8") as f:
+            json.dump(cur, f, ensure_ascii=False, indent=2)
     cur["manual_run_done_today"] = str(cur.get("manual_run_date") or "") == today
     cur["ok"] = True
     return JSONResponse(cur, headers=_NO_STORE)
