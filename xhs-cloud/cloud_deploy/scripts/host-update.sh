@@ -130,6 +130,10 @@ if systemctl is-enabled xhs-daemon.service &>/dev/null; then
   log "重启 xhs-daemon"
   sudo systemctl restart xhs-daemon.service || true
 fi
+if systemctl is-enabled xhs-user-watch.service &>/dev/null; then
+  log "重启 xhs-user-watch"
+  sudo systemctl restart xhs-user-watch.service || true
+fi
 
 if systemctl is-enabled xhs-ingest-report.timer &>/dev/null; then
   sudo systemctl restart xhs-ingest-report.timer || true

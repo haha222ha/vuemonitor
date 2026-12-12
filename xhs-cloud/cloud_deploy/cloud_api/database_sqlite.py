@@ -1642,6 +1642,36 @@ def delete_member_watchlist(user_id: int, goods_ids: list) -> int:
     return removed
 
 
+def list_all_auto_track_watchlist_goods_ids() -> list[str]:
+    """列出所有会员开启自动更新的监控商品 ID（去重）。"""
+    import json as _json
+
+    conn = _conn()
+    try:
+        rows = conn.execute(
+            "SELECT goods_id, meta_json FROM member_watchlist WHERE goods_id IS NOT NULL"
+        ).fetchall()
+        seen: set[str] = set()
+        out: list[str] = []
+        for r in rows:
+            gid = str(r["goods_id"] or "").strip()
+            if len(gid) != 24 or gid in seen:
+                continue
+            raw_meta = r["meta_json"]
+            if raw_meta:
+                try:
+                    m = _json.loads(raw_meta) if isinstance(raw_meta, str) else raw_meta
+                    if isinstance(m, dict) and m.get("auto_track") is False:
+                        continue
+                except Exception:
+                    pass
+            seen.add(gid)
+            out.append(gid)
+        return out
+    finally:
+        conn.close()
+
+
 def ingest_watch_goods_snaps(rows: list) -> dict:
     """Sync Key 推送日销量快照；按 goods_id+date 去重。"""
     from cloud_deploy.cloud_api.member_watch_metrics import ensure_watch_snaps_schema_sqlite

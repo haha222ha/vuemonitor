@@ -1,0 +1,22 @@
+[Unit]
+Description=XHS Cloud User Watch Worker (user_watch only, 1x3)
+After=network.target postgresql.service xhs-cloud-api.service
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/xhs-cloud
+EnvironmentFile=-/opt/xhs-cloud/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/opt/xhs-cloud
+Environment=XHS_ENABLE_PLAYWRIGHT=0
+Environment=XHS_USER_WATCH_WORKERS=3
+Environment=XHS_USER_WATCH_POLL_SEC=15
+Environment=XHS_USER_WATCH_DAILY_HOUR=6
+ExecStart=/opt/xhs-cloud/venv/bin/python /opt/xhs-cloud/cloud_deploy/scripts/run_user_watch_worker.py --loop
+Restart=on-failure
+RestartSec=15
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

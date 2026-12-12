@@ -2266,6 +2266,33 @@ def delete_member_watchlist(user_id: int, goods_ids: list) -> int:
         conn.close()
 
 
+def list_all_auto_track_watchlist_goods_ids() -> list[str]:
+    """列出所有会员开启自动更新的监控商品 ID（去重，供云端每日队列调度）。"""
+    conn = _conn()
+    try:
+        with conn.cursor() as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            c.execute(
+                """SELECT DISTINCT goods_id, meta_json
+                   FROM member_watchlist
+                   WHERE goods_id IS NOT NULL AND length(trim(goods_id)) = 24"""
+            )
+            rows = c.fetchall()
+        seen: set[str] = set()
+        out: list[str] = []
+        for gid_raw, meta in rows:
+            gid = str(gid_raw or "").strip()
+            if len(gid) != 24 or gid in seen:
+                continue
+            if isinstance(meta, dict) and meta.get("auto_track") is False:
+                continue
+            seen.add(gid)
+            out.append(gid)
+        return out
+    finally:
+        conn.close()
+
+
 def ingest_watch_goods_snaps(rows: list) -> dict:
     if not rows:
         return {"ok": True, "upserted": 0}
