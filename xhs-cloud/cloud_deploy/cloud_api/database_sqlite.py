@@ -1672,7 +1672,7 @@ def list_all_auto_track_watchlist_goods_ids() -> list[str]:
         conn.close()
 
 
-def ingest_watch_goods_snaps(rows: list) -> dict:
+def ingest_watch_goods_snaps(rows: list, *, overwrite_existing: bool = True) -> dict:
     """Sync Key 推送日销量快照；按 goods_id+date 去重。"""
     from cloud_deploy.cloud_api.member_watch_metrics import ensure_watch_snaps_schema_sqlite
 
@@ -1703,7 +1703,7 @@ def ingest_watch_goods_snaps(rows: list) -> dict:
             except (TypeError, ValueError):
                 price = 0.0
             st = str(raw.get("fetch_status") or "ok")[:32]
-            conn.execute(
+            sql = (
                 """INSERT INTO watch_goods_snaps
                    (goods_id, snap_date, sold_num, delta_1d, price, fetch_status, fetched_at)
                    VALUES (?,?,?,?,?,?,?)
@@ -1712,7 +1712,15 @@ def ingest_watch_goods_snaps(rows: list) -> dict:
                      delta_1d=excluded.delta_1d,
                      price=excluded.price,
                      fetch_status=excluded.fetch_status,
-                     fetched_at=excluded.fetched_at""",
+                     fetched_at=excluded.fetched_at"""
+                if overwrite_existing
+                else """INSERT INTO watch_goods_snaps
+                   (goods_id, snap_date, sold_num, delta_1d, price, fetch_status, fetched_at)
+                   VALUES (?,?,?,?,?,?,?)
+                   ON CONFLICT(goods_id, snap_date) DO NOTHING"""
+            )
+            conn.execute(
+                sql,
                 (gid, day, sold, d1, price, st, now),
             )
             n += 1

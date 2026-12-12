@@ -1776,6 +1776,18 @@ async def channel_workbench_shortlist_api(request: Request):
             )
             if result.get("ok") is False:
                 raise HTTPException(status_code=400, detail=result.get("error") or "加入监控失败")
+            # 自动把比货底库历史快照（axis_30d）带入 watch_goods_snaps 并重算指标
+            try:
+                from cloud_deploy.cloud_api.channel_board_ledger import seed_watch_snaps_payload
+
+                gids = [str(r.get("goods_id") or "").strip() for r in rows if isinstance(r, dict)]
+                seed_rows = seed_watch_snaps_payload(gids)
+                if seed_rows and hasattr(db, "ingest_watch_goods_snaps"):
+                    db.ingest_watch_goods_snaps(seed_rows, overwrite_existing=False)
+                if hasattr(db, "recompute_member_watch_metrics"):
+                    db.recompute_member_watch_metrics(user_id=int(member["id"]))
+            except Exception:
+                pass
             # 文件桶兼容备份（非权威）
             try:
                 wbs.add_items(owner, rows)

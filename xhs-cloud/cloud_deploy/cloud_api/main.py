@@ -986,6 +986,21 @@ def member_watchlist_upsert(body: WatchlistUpsertBody, user: dict = Depends(curr
     result = db.upsert_member_watchlist(user["id"], items, source=body.source or "")
     if result.get("ok") is False:
         raise HTTPException(status_code=400, detail=result.get("error") or "加入失败")
+    try:
+        from cloud_deploy.cloud_api.channel_board_ledger import seed_watch_snaps_payload
+
+        gids = [
+            str(it.get("goods_id") or it.get("product_id") or "").strip()
+            for it in items
+            if isinstance(it, dict)
+        ]
+        seed_rows = seed_watch_snaps_payload(gids)
+        if seed_rows and hasattr(db, "ingest_watch_goods_snaps"):
+            db.ingest_watch_goods_snaps(seed_rows, overwrite_existing=False)
+        if hasattr(db, "recompute_member_watch_metrics"):
+            db.recompute_member_watch_metrics(user_id=int(user["id"]))
+    except Exception:
+        pass
     return {"message": "监控已同步", **result}
 
 

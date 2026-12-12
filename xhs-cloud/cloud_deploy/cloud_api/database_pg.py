@@ -2293,7 +2293,7 @@ def list_all_auto_track_watchlist_goods_ids() -> list[str]:
         conn.close()
 
 
-def ingest_watch_goods_snaps(rows: list) -> dict:
+def ingest_watch_goods_snaps(rows: list, *, overwrite_existing: bool = True) -> dict:
     if not rows:
         return {"ok": True, "upserted": 0}
     conn = _conn()
@@ -2321,7 +2321,7 @@ def ingest_watch_goods_snaps(rows: list) -> dict:
                 except (TypeError, ValueError):
                     price = 0.0
                 st = str(raw.get("fetch_status") or "ok")[:32]
-                c.execute(
+                sql = (
                     """INSERT INTO watch_goods_snaps
                        (goods_id, snap_date, sold_num, delta_1d, price, fetch_status, fetched_at)
                        VALUES (%s,%s::date,%s,%s,%s,%s,NOW())
@@ -2330,7 +2330,15 @@ def ingest_watch_goods_snaps(rows: list) -> dict:
                          delta_1d=EXCLUDED.delta_1d,
                          price=EXCLUDED.price,
                          fetch_status=EXCLUDED.fetch_status,
-                         fetched_at=NOW()""",
+                         fetched_at=NOW()"""
+                    if overwrite_existing
+                    else """INSERT INTO watch_goods_snaps
+                       (goods_id, snap_date, sold_num, delta_1d, price, fetch_status, fetched_at)
+                       VALUES (%s,%s::date,%s,%s,%s,%s,NOW())
+                       ON CONFLICT (goods_id, snap_date) DO NOTHING"""
+                )
+                c.execute(
+                    sql,
                     (gid, day, sold, d1, price, st),
                 )
                 n += 1

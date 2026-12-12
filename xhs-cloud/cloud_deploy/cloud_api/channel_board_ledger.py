@@ -1458,6 +1458,53 @@ def goods_spark_ledger(*, ids: list[str], days: int = 120) -> dict[str, Any]:
     }
 
 
+def seed_watch_snaps_payload(goods_ids: list[str]) -> list[dict[str, Any]]:
+    """从比货底库 sparks_ 分片抽取历史快照（axis_30d），供加入监控时立即带出历史数据。"""
+    want = [str(g or "").strip() for g in (goods_ids or []) if len(str(g or "").strip()) == 24]
+    if not want:
+        return []
+    idx = get_index()
+    latest = idx["latest"]
+    names = idx["names"]
+    gid_to_pos = idx["gid_to_pos"]
+    prices = idx.get("price") or []
+    by_shard: dict[int, list[tuple[str, float]]] = {}
+    for gid in want:
+        pos = gid_to_pos.get(gid)
+        if pos is None:
+            continue
+        si = int(idx["shard_of"][pos])
+        pr = float(prices[pos] or 0) if pos < len(prices) else 0.0
+        by_shard.setdefault(si, []).append((gid, pr))
+    rows: list[dict[str, Any]] = []
+    for si, pairs in by_shard.items():
+        pack = _load_spark_series(latest, names[si])
+        for gid, pr in pairs:
+            sp = pack.get(gid)
+            if not isinstance(sp, dict):
+                continue
+            axis = sp.get("axis_30d")
+            if not isinstance(axis, list):
+                continue
+            for pt in axis:
+                if not isinstance(pt, dict):
+                    continue
+                day = str(pt.get("d") or "")[:10]
+                if len(day) < 8:
+                    continue
+                rows.append(
+                    {
+                        "goods_id": gid,
+                        "snap_date": day,
+                        "sold_num": int(pt.get("sold") or 0),
+                        "delta_1d": int(pt.get("delta") or 0),
+                        "price": pr,
+                        "fetch_status": "board_seed",
+                    }
+                )
+    return rows
+
+
 def warm_index(*, force: bool = False, ensure_lean: bool = True) -> dict[str, Any]:
     """默认 force=False：优先读磁盘索引；并可补齐 lean 旁路。"""
     idx = get_index(force=bool(force))
