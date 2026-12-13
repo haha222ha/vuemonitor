@@ -27,8 +27,8 @@ _SPARK_LRU_CAP = 4
 _PAGE_LRU_CAP = 16
 _FILTER_ORDER_CAP = 6  # 同筛深翻页复用候选序（禁每次扫 26 万）
 _SHARD_LOAD_WORKERS = 2  # 小机并行降压，避免建旁路/深页尖峰 OOM
-_INDEX_FILE = ".ledger_index_v13.pkl"
-_INDEX_VER = 13  # v13：可SaaS化归类索引（仅运维端查询）
+_INDEX_FILE = ".ledger_index_v14.pkl"
+_INDEX_VER = 14  # v14：vsr3=近3增量÷销量（增量占比表头排序）
 
 SAAS_LABELS: dict[str, str] = {
     "doc_gen_tpl": "模板生成",
@@ -499,6 +499,12 @@ def _build_index(latest: str) -> dict[str, Any]:
                 key=lambda i: (d7[i] / max(sold[i], 1), d7[i]),
                 reverse=True,
             ),
+            # 近3增量占比 = d3÷sold（对齐比货「增量占比」列）
+            "vsr3": sorted(
+                range(n),
+                key=lambda i: (d3[i] / max(sold[i], 1), d3[i]),
+                reverse=True,
+            ),
             "price": sorted(range(n), key=lambda i: (price[i], sold[i]), reverse=True),
         },
     }
@@ -864,6 +870,8 @@ def _coerce_sort_key_dir(raw: str) -> tuple[str, str]:
         key = "days"
     elif key in ("shelf", "shelf_time", "on_shelf_time"):
         key = "shelf"
+    elif key in ("vsr3", "actualvsr", "actual_vsr"):
+        key = "vsr3"
     return key, direction
 
 
