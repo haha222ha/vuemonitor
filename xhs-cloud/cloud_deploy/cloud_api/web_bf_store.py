@@ -18,7 +18,58 @@ from typing import Any
 
 from cloud_deploy.cloud_api.config import get_settings
 
-_lock = threading.RLock()
+_thread_lock = threading.RLock()
+_lock_depth = threading.local()
+
+
+class _CoordLock:
+    """线程 RLock + 跨进程 flock（API 与 xhs-user-watch 不同进程会同时改 queue.json）。"""
+
+    def __enter__(self):
+        depth = int(getattr(_lock_depth, "n", 0) or 0)
+        _thread_lock.acquire()
+        try:
+            if depth == 0:
+                self._fh = None
+                try:
+                    root = _root()
+                    os.makedirs(root, exist_ok=True)
+                    self._fh = open(os.path.join(root, ".web_bf.lock"), "a+", encoding="utf-8")
+                    if os.name != "nt":
+                        import fcntl
+
+                        fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX)
+                except Exception:
+                    self._fh = None
+            _lock_depth.n = depth + 1
+            return self
+        except Exception:
+            _thread_lock.release()
+            raise
+
+    def __exit__(self, exc_type, exc, tb):
+        depth = int(getattr(_lock_depth, "n", 1) or 1)
+        _lock_depth.n = depth - 1
+        if depth == 1:
+            fh = getattr(self, "_fh", None)
+            self._fh = None
+            if fh is not None:
+                try:
+                    if os.name != "nt":
+                        import fcntl
+
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except Exception:
+                    pass
+                try:
+                    fh.close()
+                except Exception:
+                    pass
+        _thread_lock.release()
+        return False
+
+
+_lock = _CoordLock()
 
 
 def _root() -> str:
@@ -92,12 +143,26 @@ def _load_json(path: str, empty: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_json(path: str, data: dict[str, Any]) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    """原子写：每进程唯一 .tmp，避免 API/user-watch 抢固定 queue.json.tmp 导致 rename Errno 2。"""
+    dirname = os.path.dirname(path) or "."
+    os.makedirs(dirname, exist_ok=True)
     data["updated_at"] = _now()
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    tmp = os.path.join(dirname, f".{os.path.basename(path)}.{uuid.uuid4().hex}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except Exception:
+                pass
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.isfile(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
 
 
 def _parse_claimed_ts(row: dict[str, Any]) -> float:
