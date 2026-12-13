@@ -83,9 +83,15 @@ def list_shortlist(owner_key: str) -> dict[str, Any]:
             }
         )
     items.sort(key=lambda x: str(x.get("added_at") or ""), reverse=True)
+    n = len(items)
     return {
         "ok": True,
-        "count": len(items),
+        "count": n,
+        "total": n,
+        "offset": 0,
+        "limit": n or 20,
+        "page": 1,
+        "pages": 1,
         "items": items,
         "owner": _safe_key(owner_key),
         "updated_at": store.get("updated_at"),

@@ -1013,8 +1013,13 @@ def member_watchlist_delete(body: WatchlistDeleteBody, user: dict = Depends(curr
 def _member_manual_run_state_path(user_id: int) -> str:
     from cloud_deploy.cloud_api.config import get_settings
 
-    d = os.path.join(get_settings().xhs_data_dir, "web_bf", "member_manual_run")
-    os.makedirs(d, exist_ok=True)
+    root = get_settings().xhs_data_dir or "/opt/xhs-cloud/data"
+    d = os.path.join(root, "web_bf", "member_manual_run")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        d = "/tmp/xhs_member_manual_run"
+        os.makedirs(d, exist_ok=True)
     return os.path.join(d, f"u_{int(user_id)}.json")
 
 

@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import uuid
 import zipfile
 from datetime import datetime, timedelta
@@ -1850,53 +1851,81 @@ async def channel_workbench_shortlist_api(request: Request):
 @router.api_route("/api/watchlist/schedule", methods=["GET", "POST"])
 @router.api_route("/channel/api/watchlist/schedule", methods=["GET", "POST"])
 async def channel_watchlist_schedule_api(request: Request):
-    """云端监控定时配置（兼容运维口令模式与会员模式）。"""
+    """云端监控定时配置（兼容运维口令模式与会员模式）。默认开启每日自动更新。"""
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
-    from cloud_deploy.cloud_api.config import get_settings
+    try:
+        from cloud_deploy.cloud_api.config import get_settings
 
-    sched_dir = os.path.join(get_settings().xhs_data_dir or "/opt/xhs-cloud/data", "web_bf")
-    os.makedirs(sched_dir, exist_ok=True)
-    sched_path = os.path.join(sched_dir, "watch_schedule.json")
-    today = time.strftime("%Y-%m-%d")
-
-    def _load() -> dict[str, Any]:
-        base = {"enabled": True, "hhmm": "09:15", "cloud_enqueue": True, "manual_run_date": "", "manual_run_at": ""}
+        sched_dir = os.path.join(get_settings().xhs_data_dir or "/opt/xhs-cloud/data", "web_bf")
         try:
-            if os.path.isfile(sched_path):
-                with open(sched_path, "r", encoding="utf-8") as f:
-                    d = json.load(f)
-                if isinstance(d, dict):
-                    base.update(d)
-        except Exception:
-            pass
-        base["manual_run_done_today"] = str(base.get("manual_run_date") or "") == today
-        base["ok"] = True
-        return base
+            os.makedirs(sched_dir, exist_ok=True)
+            sched_path = os.path.join(sched_dir, "watch_schedule.json")
+        except OSError:
+            sched_dir = "/tmp"
+            sched_path = "/tmp/xhs_watch_schedule.json"
+        today = time.strftime("%Y-%m-%d")
 
-    if request.method == "GET":
-        return JSONResponse(_load(), headers=_NO_STORE)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    cur = _load()
-    if "enabled" in body:
-        cur["enabled"] = bool(body["enabled"])
-    if body.get("hhmm"):
-        cur["hhmm"] = str(body["hhmm"])[:5]
-    if "cloud_enqueue" in body:
-        cur["cloud_enqueue"] = bool(body["cloud_enqueue"])
-    cur["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        with open(sched_path, "w", encoding="utf-8") as f:
-            json.dump(cur, f, ensure_ascii=False, indent=2)
-    except OSError:
-        with open("/tmp/xhs_watch_schedule.json", "w", encoding="utf-8") as f:
-            json.dump(cur, f, ensure_ascii=False, indent=2)
-    cur["manual_run_done_today"] = str(cur.get("manual_run_date") or "") == today
-    cur["ok"] = True
-    return JSONResponse(cur, headers=_NO_STORE)
+        def _load() -> dict[str, Any]:
+            # 写死默认开启；仅当配置文件显式 enabled=false 才关闭
+            base = {
+                "enabled": True,
+                "hhmm": "09:15",
+                "cloud_enqueue": True,
+                "manual_run_date": "",
+                "manual_run_at": "",
+            }
+            try:
+                if os.path.isfile(sched_path):
+                    with open(sched_path, "r", encoding="utf-8") as f:
+                        d = json.load(f)
+                    if isinstance(d, dict):
+                        base.update(d)
+            except Exception:
+                pass
+            if "enabled" not in base or base.get("enabled") is None:
+                base["enabled"] = True
+            else:
+                base["enabled"] = bool(base.get("enabled"))
+            base["manual_run_done_today"] = str(base.get("manual_run_date") or "") == today
+            base["ok"] = True
+            return base
+
+        if request.method == "GET":
+            return JSONResponse(_load(), headers=_NO_STORE)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        cur = _load()
+        if "enabled" in body:
+            cur["enabled"] = bool(body["enabled"])
+        else:
+            cur["enabled"] = True
+        if body.get("hhmm"):
+            cur["hhmm"] = str(body["hhmm"])[:5]
+        if "cloud_enqueue" in body:
+            cur["cloud_enqueue"] = bool(body["cloud_enqueue"])
+        cur["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            with open(sched_path, "w", encoding="utf-8") as f:
+                json.dump(cur, f, ensure_ascii=False, indent=2)
+        except OSError:
+            with open("/tmp/xhs_watch_schedule.json", "w", encoding="utf-8") as f:
+                json.dump(cur, f, ensure_ascii=False, indent=2)
+        cur["manual_run_done_today"] = str(cur.get("manual_run_date") or "") == today
+        cur["ok"] = True
+        return JSONResponse(cur, headers=_NO_STORE)
+    except HTTPException:
+        raise
+    except Exception as e:
+        return JSONResponse(
+            {"ok": False, "enabled": True, "hhmm": "09:15", "error": f"定时配置失败: {e}"},
+            status_code=500,
+            headers=_NO_STORE,
+        )
 
 
 @router.post("/api/watchlist/run")
@@ -1905,51 +1934,67 @@ async def channel_watchlist_run_api(request: Request):
     """云端运维口令模式「立即更新今日」：入队 user_watch，由 xhs-user-watch 1x3 采集。"""
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
-    from cloud_deploy.cloud_api import channel_workbench_shortlist as wbs
-    from cloud_deploy.cloud_api import web_bf_store
-    from cloud_deploy.cloud_api.config import get_settings
-
-    sched_dir = os.path.join(get_settings().xhs_data_dir or "/opt/xhs-cloud/data", "web_bf")
-    os.makedirs(sched_dir, exist_ok=True)
-    sched_path = os.path.join(sched_dir, "watch_schedule.json")
-    today = time.strftime("%Y-%m-%d")
-    cur: dict[str, Any] = {}
     try:
-        if os.path.isfile(sched_path):
-            with open(sched_path, "r", encoding="utf-8") as f:
-                cur = json.load(f) or {}
-    except Exception:
-        cur = {}
-    if str(cur.get("manual_run_date") or "") == today:
-        return JSONResponse(
-            {
-                "ok": False,
-                "code": "MANUAL_RUN_USED_TODAY",
-                "manual_run_done_today": True,
-                "error": "当天已经使用完毕，今日定时更新已标记为已完成",
-            },
-            status_code=400,
-            headers=_NO_STORE,
+        from cloud_deploy.cloud_api import channel_workbench_shortlist as wbs
+        from cloud_deploy.cloud_api import web_bf_store
+        from cloud_deploy.cloud_api.config import get_settings
+
+        sched_dir = os.path.join(get_settings().xhs_data_dir or "/opt/xhs-cloud/data", "web_bf")
+        try:
+            os.makedirs(sched_dir, exist_ok=True)
+            sched_path = os.path.join(sched_dir, "watch_schedule.json")
+        except OSError:
+            sched_path = "/tmp/xhs_watch_schedule.json"
+        today = time.strftime("%Y-%m-%d")
+        cur: dict[str, Any] = {}
+        try:
+            if os.path.isfile(sched_path):
+                with open(sched_path, "r", encoding="utf-8") as f:
+                    cur = json.load(f) or {}
+        except Exception:
+            cur = {}
+        if str(cur.get("manual_run_date") or "") == today:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "code": "MANUAL_RUN_USED_TODAY",
+                    "manual_run_done_today": True,
+                    "error": "当天已经使用完毕，今日定时更新已标记为已完成",
+                },
+                status_code=400,
+                headers=_NO_STORE,
+            )
+        owner = _shortlist_owner(request)
+        items = (wbs.list_shortlist(owner) or {}).get("items") or []
+        gids = [str(it.get("goods_id") or "").strip() for it in items if isinstance(it, dict) and len(str(it.get("goods_id") or "").strip()) == 24]
+        if not gids:
+            return JSONResponse({"ok": False, "error": "当前监控列表为空"}, status_code=400, headers=_NO_STORE)
+        res = web_bf_store.enqueue_batch(
+            gids[:100],
+            scheme="1x3",
+            workers=3,
+            rotate_every=0,
+            queue_mode="user_watch",
+            ttl_sec=43200,
+            note=f"ops_manual n={len(gids)}",
         )
-    owner = _shortlist_owner(request)
-    items = (wbs.list_shortlist(owner) or {}).get("items") or []
-    gids = [str(it.get("goods_id") or "").strip() for it in items if isinstance(it, dict) and len(str(it.get("goods_id") or "").strip()) == 24]
-    if not gids:
-        return JSONResponse({"ok": False, "error": "当前监控列表为空"}, status_code=400, headers=_NO_STORE)
-    res = web_bf_store.enqueue_batch(
-        gids[:100],
-        scheme="1x3",
-        workers=3,
-        rotate_every=0,
-        queue_mode="user_watch",
-        ttl_sec=43200,
-        note=f"ops_manual n={len(gids)}",
-    )
-    if res.get("ok"):
+        if not res.get("ok"):
+            return JSONResponse(
+                {"ok": False, "error": res.get("error") or "入队失败"},
+                status_code=400,
+                headers=_NO_STORE,
+            )
         cur["manual_run_date"] = today
         cur["manual_run_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        with open(sched_path, "w", encoding="utf-8") as f:
-            json.dump(cur, f, ensure_ascii=False, indent=2)
+        try:
+            with open(sched_path, "w", encoding="utf-8") as f:
+                json.dump(cur, f, ensure_ascii=False, indent=2)
+        except OSError:
+            try:
+                with open("/tmp/xhs_watch_schedule.json", "w", encoding="utf-8") as f:
+                    json.dump(cur, f, ensure_ascii=False, indent=2)
+            except OSError:
+                pass
         return JSONResponse(
             {
                 "ok": True,
@@ -1962,7 +2007,14 @@ async def channel_watchlist_run_api(request: Request):
             },
             headers=_NO_STORE,
         )
-    return JSONResponse({"ok": False, "error": res.get("error") or "入队失败"}, status_code=400, headers=_NO_STORE)
+    except HTTPException:
+        raise
+    except Exception as e:
+        return JSONResponse(
+            {"ok": False, "error": f"立即更新失败: {e}"},
+            status_code=500,
+            headers=_NO_STORE,
+        )
 
 
 @router.get("/api/ops-role")
