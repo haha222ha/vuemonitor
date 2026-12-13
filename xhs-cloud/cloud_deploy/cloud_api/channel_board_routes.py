@@ -912,7 +912,24 @@ def _ingest_channel_board_zip(zip_path: str) -> dict[str, Any]:
                 "total",
             )
             slim = bool(marker.get("shell_overlay_only"))
+            # include_funnel：允许用本包纠正周期窗/导入履历，勿被线上旧窗盖回
+            include_funnel = bool(marker.get("include_funnel"))
+            funnel_meta_keys = {
+                "imported_at",
+                "cloud_imported_at",
+                "generated_at",
+                "cycle_window",
+                "data_as_of",
+                "funnel_kind",
+                "cycle_funnel",
+            }
             for k in keep_keys:
+                if (
+                    include_funnel
+                    and k in funnel_meta_keys
+                    and marker.get(k) is not None
+                ):
+                    continue
                 if prev_marker.get(k) is not None and (slim or marker.get(k) is None):
                     marker[k] = prev_marker[k]
             marker["shell_overlay_at"] = server_imported
@@ -928,17 +945,27 @@ def _ingest_channel_board_zip(zip_path: str) -> dict[str, Any]:
         with open(os.path.join(report_dir, "channel_board.json"), "w", encoding="utf-8") as f:
             json.dump(marker, f, ensure_ascii=False, indent=2)
         funnel_path = os.path.join(report_dir, "cycle_funnel.json")
-        if os.path.isfile(funnel_path) and not (
-            overlay and bool(marker.get("shell_overlay_only"))
-        ):
+        slim_skip_funnel = (
+            overlay
+            and bool(marker.get("shell_overlay_only"))
+            and not bool(marker.get("include_funnel"))
+        )
+        if os.path.isfile(funnel_path) and not slim_skip_funnel:
             try:
                 with open(funnel_path, encoding="utf-8") as f:
                     funnel_obj = json.load(f) or {}
             except Exception:
                 funnel_obj = {}
             if isinstance(funnel_obj, dict):
-                funnel_obj["imported_at"] = marker.get("imported_at") or server_imported
-                funnel_obj["cloud_imported_at"] = marker.get("cloud_imported_at") or server_imported
+                # 纠正窗时保留包内 imported_at；仅缺省才用 marker/server
+                if not funnel_obj.get("imported_at"):
+                    funnel_obj["imported_at"] = marker.get("imported_at") or server_imported
+                if not funnel_obj.get("cloud_imported_at"):
+                    funnel_obj["cloud_imported_at"] = (
+                        marker.get("cloud_imported_at")
+                        or funnel_obj.get("imported_at")
+                        or server_imported
+                    )
                 with open(funnel_path, "w", encoding="utf-8") as f:
                     json.dump(funnel_obj, f, ensure_ascii=False, indent=2)
 
@@ -946,10 +973,15 @@ def _ingest_channel_board_zip(zip_path: str) -> dict[str, Any]:
         if overlay and os.path.isdir(latest):
             for root, _dirs, files in os.walk(report_dir):
                 for name in files:
-                    # 瘦壳禁止覆盖线上漏斗/履历
-                    if bool(marker.get("shell_overlay_only")) and name in (
-                        "cycle_funnel.json",
-                        "import_history.json",
+                    # 瘦壳禁止覆盖线上漏斗/履历；显式 include_funnel 才放行
+                    if (
+                        bool(marker.get("shell_overlay_only"))
+                        and not bool(marker.get("include_funnel"))
+                        and name
+                        in (
+                            "cycle_funnel.json",
+                            "import_history.json",
+                        )
                     ):
                         continue
                     src = os.path.join(root, name)
