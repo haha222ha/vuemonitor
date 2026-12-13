@@ -879,24 +879,6 @@ def _ingest_channel_board_zip(zip_path: str) -> dict[str, Any]:
         if not report_date:
             report_date = datetime.now().strftime("%Y-%m-%d")
         server_imported = datetime.now().isoformat(timespec="seconds")
-        marker["imported_at"] = server_imported
-        marker["cloud_imported_at"] = server_imported
-        marker["report_date"] = report_date
-        with open(os.path.join(report_dir, "channel_board.json"), "w", encoding="utf-8") as f:
-            json.dump(marker, f, ensure_ascii=False, indent=2)
-        funnel_path = os.path.join(report_dir, "cycle_funnel.json")
-        if os.path.isfile(funnel_path):
-            try:
-                with open(funnel_path, encoding="utf-8") as f:
-                    funnel_obj = json.load(f) or {}
-            except Exception:
-                funnel_obj = {}
-            if isinstance(funnel_obj, dict):
-                funnel_obj["imported_at"] = server_imported
-                funnel_obj["cloud_imported_at"] = server_imported
-                with open(funnel_path, "w", encoding="utf-8") as f:
-                    json.dump(funnel_obj, f, ensure_ascii=False, indent=2)
-
         boards_root = _boards_root()
         latest = os.path.join(boards_root, "latest")
         overlay = bool(marker.get("overlay"))
@@ -905,15 +887,82 @@ def _ingest_channel_board_zip(zip_path: str) -> dict[str, Any]:
             overlay = True
             marker["overlay"] = True
             marker["data_pack_skip_shell"] = True
+
+        # 壳 overlay：保留线上周期窗/导入时间，禁止把推送时刻写成「新导入」
+        if overlay and os.path.isdir(latest):
+            prev_marker: dict = {}
+            prev_path = os.path.join(latest, "channel_board.json")
+            if os.path.isfile(prev_path):
+                try:
+                    with open(prev_path, encoding="utf-8") as f:
+                        prev_marker = json.load(f) or {}
+                except Exception:
+                    prev_marker = {}
+            if not isinstance(prev_marker, dict):
+                prev_marker = {}
+            keep_keys = (
+                "imported_at",
+                "cloud_imported_at",
+                "generated_at",
+                "cycle_window",
+                "data_as_of",
+                "funnel_kind",
+                "cycle_funnel",
+                "items_exported",
+                "total",
+            )
+            slim = bool(marker.get("shell_overlay_only"))
+            for k in keep_keys:
+                if prev_marker.get(k) is not None and (slim or marker.get(k) is None):
+                    marker[k] = prev_marker[k]
+            marker["shell_overlay_at"] = server_imported
+            if not marker.get("imported_at"):
+                marker["imported_at"] = server_imported
+            if not marker.get("cloud_imported_at"):
+                marker["cloud_imported_at"] = marker.get("imported_at") or server_imported
+        else:
+            marker["imported_at"] = server_imported
+            marker["cloud_imported_at"] = server_imported
+
+        marker["report_date"] = report_date
+        with open(os.path.join(report_dir, "channel_board.json"), "w", encoding="utf-8") as f:
+            json.dump(marker, f, ensure_ascii=False, indent=2)
+        funnel_path = os.path.join(report_dir, "cycle_funnel.json")
+        if os.path.isfile(funnel_path) and not (
+            overlay and bool(marker.get("shell_overlay_only"))
+        ):
+            try:
+                with open(funnel_path, encoding="utf-8") as f:
+                    funnel_obj = json.load(f) or {}
+            except Exception:
+                funnel_obj = {}
+            if isinstance(funnel_obj, dict):
+                funnel_obj["imported_at"] = marker.get("imported_at") or server_imported
+                funnel_obj["cloud_imported_at"] = marker.get("cloud_imported_at") or server_imported
+                with open(funnel_path, "w", encoding="utf-8") as f:
+                    json.dump(funnel_obj, f, ensure_ascii=False, indent=2)
+
         # overlay=true：只覆盖 zip 内文件，保留已有 shards/facets（修壳/JS 不必重传 500MB+）
         if overlay and os.path.isdir(latest):
             for root, _dirs, files in os.walk(report_dir):
                 for name in files:
+                    # 瘦壳禁止覆盖线上漏斗/履历
+                    if bool(marker.get("shell_overlay_only")) and name in (
+                        "cycle_funnel.json",
+                        "import_history.json",
+                    ):
+                        continue
                     src = os.path.join(root, name)
                     rel = os.path.relpath(src, report_dir)
                     dst = os.path.join(latest, rel)
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copy2(src, dst)
+            # 写回合并后的 marker（含保留的周期窗）
+            try:
+                with open(os.path.join(latest, "channel_board.json"), "w", encoding="utf-8") as f:
+                    json.dump(marker, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
             dest_live = latest
             # 同步一份到日期目录（有则合并，无则跳过）
             dest_date = os.path.join(boards_root, report_date)
