@@ -2045,9 +2045,28 @@ async def channel_watchlist_run_api(request: Request):
                 status_code=400,
                 headers=_NO_STORE,
             )
-        owner = _shortlist_owner(request)
-        items = (wbs.list_shortlist(owner) or {}).get("items") or []
-        gids = [str(it.get("goods_id") or "").strip() for it in items if isinstance(it, dict) and len(str(it.get("goods_id") or "").strip()) == 24]
+        # 会员会话：权威名单 = member_watchlist（禁止只读运维 shortlist 导致「点了更新却 0 入队」）
+        member = _member_user_from_request(request)
+        gids: list[str] = []
+        if member is not None:
+            from cloud_deploy.cloud_api import database as db
+
+            items = db.list_member_watchlist(int(member["id"]), limit=100) if hasattr(db, "list_member_watchlist") else []
+            gids = [
+                str(it.get("goods_id") or "").strip()
+                for it in (items or [])
+                if isinstance(it, dict)
+                and it.get("auto_track", True) is not False
+                and len(str(it.get("goods_id") or "").strip()) == 24
+            ]
+        if not gids:
+            owner = _shortlist_owner(request)
+            items = (wbs.list_shortlist(owner) or {}).get("items") or []
+            gids = [
+                str(it.get("goods_id") or "").strip()
+                for it in items
+                if isinstance(it, dict) and len(str(it.get("goods_id") or "").strip()) == 24
+            ]
         if not gids:
             return JSONResponse({"ok": False, "error": "当前监控列表为空"}, status_code=400, headers=_NO_STORE)
         res = web_bf_store.enqueue_batch(

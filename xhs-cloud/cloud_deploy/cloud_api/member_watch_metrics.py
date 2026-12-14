@@ -34,8 +34,19 @@ def _parse_day(raw: Any) -> date | None:
         return None
 
 
+def _snap_sold_diff(curr: dict[str, Any], prev: dict[str, Any]) -> int | None:
+    try:
+        return int(curr.get("sold_num") or 0) - int(prev.get("sold_num") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
 def _normalized_daily_series(snaps_asc: list[dict[str, Any]]) -> tuple[list[int], int]:
-    """返回归一化每日速率序列（gap>1 且缺单日 delta 时按天均摊）及末段间隔天数。"""
+    """返回归一化每日速率序列（gap>1 且缺单日 delta 时按天均摊）及末段间隔天数。
+
+    纠偏：上游曾把 delta_1d 写死 0（user-watch worker），此时必须以 sold_num 差为准，
+    否则有采集也全显示增量 0 /「走平」。
+    """
     deltas: list[int] = []
     last_gap = 1
     prev_day: date | None = None
@@ -45,20 +56,23 @@ def _normalized_daily_series(snaps_asc: list[dict[str, Any]]) -> tuple[list[int]
         if prev_day is not None and cur_day is not None:
             gap = max(1, (cur_day - prev_day).days)
         raw_d = row.get("delta_1d")
+        sold_diff = _snap_sold_diff(row, snaps_asc[i - 1]) if i > 0 else None
         if raw_d is None and i > 0:
-            try:
-                diff = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
-                raw_d = round(diff / gap) if gap > 1 else diff
-            except (TypeError, ValueError):
+            if sold_diff is None:
                 raw_d = 0
-        elif raw_d is not None and gap > 1 and i > 0:
-            # 若上游直接把多日差写入了 delta_1d，检测是否等于跨日总差并做折算
+            else:
+                raw_d = round(sold_diff / gap) if gap > 1 else sold_diff
+        elif raw_d is not None and i > 0 and sold_diff is not None:
             try:
-                diff = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
-                if diff > 0 and int(raw_d) == diff:
-                    raw_d = round(diff / gap)
+                rd = int(raw_d)
             except (TypeError, ValueError):
-                pass
+                rd = 0
+            # 写死 0 但销量确有变化 → 用销量差
+            if rd == 0 and sold_diff != 0:
+                raw_d = round(sold_diff / gap) if gap > 1 else sold_diff
+            # 多日总差被塞进 delta_1d → 按天均摊
+            elif gap > 1 and sold_diff > 0 and rd == sold_diff:
+                raw_d = round(sold_diff / gap)
         try:
             deltas.append(int(raw_d or 0))
         except (TypeError, ValueError):
@@ -125,18 +139,17 @@ def _sum_delta_window(snaps_asc: list[dict[str, Any]], days: int) -> int:
     for i, row in enumerate(snaps_asc):
         cur_day = _parse_day(row.get("snap_date") or row.get("date"))
         raw = row.get("delta_1d")
+        sold_diff = _snap_sold_diff(row, snaps_asc[i - 1]) if i > 0 else None
         if raw is None and i > 0:
+            raw = 0 if sold_diff is None else sold_diff
+        elif raw is not None and i > 0 and sold_diff is not None:
             try:
-                raw = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
+                rd = int(raw)
             except (TypeError, ValueError):
-                raw = 0
-        elif raw is not None and i > 0 and prev_day is not None and cur_day is not None and (cur_day - prev_day).days > 1:
-            try:
-                diff = int(row.get("sold_num") or 0) - int(snaps_asc[i - 1].get("sold_num") or 0)
-                if diff > 0 and int(raw) == 0:
-                    raw = diff
-            except (TypeError, ValueError):
-                pass
+                rd = 0
+            # 写死 0 但销量变了 → 用销量差（含隔日与同窗）
+            if rd == 0 and sold_diff != 0:
+                raw = sold_diff
         try:
             pos_d = max(0, int(raw or 0))
         except (TypeError, ValueError):
@@ -193,6 +206,8 @@ def metrics_from_snaps(
     if not hist:
         return {
             "sold_num": 0,
+            "sold_before": None,
+            "sold_after": 0,
             "delta": None,
             "track_delta_1d": None,
             "sum_delta_3d": 0,
@@ -219,6 +234,17 @@ def metrics_from_snaps(
     smeta = SIGNAL_META.get(sig, SIGNAL_META["seed"])
     latest = hist[-1]
     sold_now = int(latest.get("sold_num") or 0)
+    sold_before: int | None = None
+    if len(hist) >= 2:
+        try:
+            sold_before = int(hist[-2].get("sold_num") or 0)
+        except (TypeError, ValueError):
+            sold_before = None
+    if sold_before is None and d1 is not None:
+        try:
+            sold_before = max(0, sold_now - int(d1))
+        except (TypeError, ValueError):
+            sold_before = None
     sum3 = _sum_delta_window(hist, 3) or s3
     sum7 = _sum_delta_window(hist, 7) or sum3
     sum15 = _sum_delta_window(hist, 15)
@@ -226,7 +252,7 @@ def metrics_from_snaps(
     actual_gr = None
     actual_vsr = None
     if sold_now > 0 and d1 is not None:
-        base = sold_now - int(d1)
+        base = int(sold_before) if sold_before is not None else (sold_now - int(d1))
         if base > 0:
             actual_gr = round((float(d1) / float(base)) * 100.0, 2)
         actual_vsr = round((float(d1) / float(sold_now)) * 100.0, 2)
@@ -272,6 +298,9 @@ def metrics_from_snaps(
     out = {
         "sold_num": sold_now,
         "sold": sold_now,
+        # 今日销量 = 最近一次采到的累计销量；销量变化 = 变化前→今日
+        "sold_after": sold_now,
+        "sold_before": sold_before,
         "delta": int(d1),
         "track_delta_1d": int(d1),
         "sum_delta_3d": sum3,

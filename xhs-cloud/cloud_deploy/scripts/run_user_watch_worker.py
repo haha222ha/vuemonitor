@@ -57,9 +57,27 @@ def _daily_state_path() -> Path:
     return root / "user_watch_daily_state.json"
 
 
+def _schedule_enabled() -> bool:
+    """读运维 watch_schedule.json；缺省开启。显式 enabled=false 才跳过每日入队。"""
+    try:
+        from cloud_deploy.cloud_api.config import get_settings
+
+        p = Path(get_settings().xhs_data_dir or "/opt/xhs-cloud/data") / "web_bf" / "watch_schedule.json"
+        if not p.is_file():
+            return True
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(d, dict) and "enabled" in d:
+            return bool(d.get("enabled"))
+    except Exception:
+        pass
+    return True
+
+
 def _maybe_daily_enqueue(db, web_bf_store) -> None:
     now = datetime.now()
     if now.hour < DAILY_HOUR:
+        return
+    if not _schedule_enabled():
         return
     today = now.strftime("%Y-%m-%d")
     sp = _daily_state_path()
@@ -72,8 +90,11 @@ def _maybe_daily_enqueue(db, web_bf_store) -> None:
         pass
 
     if not hasattr(db, "list_all_auto_track_watchlist_goods_ids"):
+        print("[user-watch] 每日入队跳过：库无 list_all_auto_track_watchlist_goods_ids", flush=True)
         return
-    gids = db.list_all_auto_track_watchlist_goods_ids()
+    gids = db.list_all_auto_track_watchlist_goods_ids() or []
+    if not gids:
+        print(f"[user-watch] 每日入队：无 auto_track 监控货 date={today}", flush=True)
     enqueued_batches = 0
     if gids:
         for i in range(0, len(gids), 100):
@@ -169,12 +190,13 @@ def _process_batch(batch: dict, db, web_bf_store) -> dict:
                         "shop_name": str(detail.get("shop_name") or ""),
                     }
                 )
+                # 禁止写死 delta_1d=0：否则 metrics 会当成真零增量，有采也全显示走平。
+                # 不传 delta_1d，交给 recompute/metrics_from_snaps 用相邻 sold_num 做差。
                 snaps.append(
                     {
                         "goods_id": gid,
                         "snap_date": today,
                         "sold_num": sold,
-                        "delta_1d": 0,
                         "price": price,
                         "fetch_status": "ok",
                     }
