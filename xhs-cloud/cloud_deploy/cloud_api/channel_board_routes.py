@@ -255,6 +255,13 @@ def _workbench_root() -> str:
     return os.path.join(_boards_root(), "workbench")
 
 
+def _note_boards_root() -> str:
+    """爆款笔记静态包（与 channel_boards 商品包分流；勿盖 shards）。"""
+    from cloud_deploy.cloud_api.config import get_settings
+
+    return os.path.join(get_settings().xhs_data_dir, "note_boards")
+
+
 def _cycle_report_root() -> str:
     return os.path.join(_boards_root(), "cycle_report")
 
@@ -1316,6 +1323,109 @@ async def sync_channel_workbench_upload(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _ingest_note_board_zip(zip_path: str) -> dict[str, Any]:
+    """爆款笔记静态包 → note_boards/{date}+latest；对外 /channel/notes/。"""
+    if not str(zip_path).lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="仅支持 zip")
+    if not os.path.isfile(zip_path):
+        raise HTTPException(status_code=400, detail="zip 不存在")
+
+    tmp_dir = tempfile.mkdtemp(prefix="xhs-channel-notes-")
+    try:
+        extract_root = os.path.join(tmp_dir, "extract")
+        os.makedirs(extract_root, exist_ok=True)
+        from cloud_deploy.cloud_api.zip_safe import safe_extractall
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                safe_extractall(zf, extract_root)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+
+        report_dir = ""
+        for root, dirs, files in os.walk(extract_root):
+            if "index.html" in files and "shards" in dirs:
+                report_dir = root
+                break
+            if "index.html" in files and "note_board_cloud.json" in files:
+                report_dir = root
+                break
+        if not report_dir:
+            raise HTTPException(
+                status_code=400,
+                detail="zip 内未找到爆款笔记目录（需 index.html + shards/）",
+            )
+
+        man_path = os.path.join(report_dir, "shards", "manifest.json")
+        if not os.path.isfile(man_path):
+            raise HTTPException(status_code=400, detail="缺 shards/manifest.json")
+        try:
+            with open(man_path, encoding="utf-8") as f:
+                man = json.load(f) or {}
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"manifest 无法解析: {e}") from e
+        if isinstance(man, dict) and (man.get("slim") or man.get("full_coverage") is False):
+            raise HTTPException(status_code=400, detail="拒绝非全量/瘦包笔记 manifest")
+
+        marker_path = os.path.join(report_dir, "note_board_cloud.json")
+        marker: dict[str, Any] = {}
+        if os.path.isfile(marker_path):
+            with open(marker_path, encoding="utf-8") as f:
+                marker = json.load(f) or {}
+        report_date = str(marker.get("report_date") or "")[:10]
+        if not report_date:
+            report_date = datetime.now().strftime("%Y-%m-%d")
+
+        nb_root = _note_boards_root()
+        dest_live = os.path.join(nb_root, report_date)
+        os.makedirs(nb_root, exist_ok=True)
+        if os.path.isdir(dest_live):
+            shutil.rmtree(dest_live)
+        shutil.copytree(report_dir, dest_live)
+
+        latest = os.path.join(nb_root, "latest")
+        if os.path.isdir(latest):
+            shutil.rmtree(latest)
+        shutil.copytree(dest_live, latest)
+
+        items_n = 0
+        try:
+            items_n = int(man.get("items_exported") or man.get("items_total") or 0)
+        except Exception:
+            items_n = 0
+
+        return {
+            "ok": True,
+            "report_date": report_date,
+            "view_url": "/channel/notes/",
+            "live_dir": dest_live,
+            "hub_url": "/channel/hub/?view=ops&lane=notes",
+            "items_exported": items_n,
+        }
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@router.post("/api/v1/sync/channel-notes-upload")
+async def sync_channel_notes_upload(
+    file: UploadFile = File(...),
+    _: None = Depends(verify_sync_key),
+):
+    """本机爆款笔记静态包 → /channel/notes/（独立 note_boards，勿盖商品 channel_boards）。"""
+    filename = os.path.basename(file.filename or "channel-notes.zip")
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="仅支持 zip")
+
+    tmp_dir = tempfile.mkdtemp(prefix="xhs-channel-notes-up-")
+    zip_path = os.path.join(tmp_dir, filename)
+    try:
+        with open(zip_path, "wb") as out:
+            shutil.copyfileobj(file.file, out)
+        return _ingest_note_board_zip(zip_path)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _ingest_cycle_report_zip(zip_path: str) -> dict[str, Any]:
     """选品报告整包 → /channel/report/（解压打开；同套 index.html + data.js）。"""
     from cloud_deploy.cloud_api import database as db
@@ -1724,6 +1834,41 @@ def channel_workbench_files(request: Request, path: str = ""):
                 media_type="text/html; charset=utf-8",
                 headers={**_NO_STORE, "X-Channel-Board": "1"},
             )
+    target = _safe_file(root, rel)
+    if not os.path.isfile(target):
+        raise HTTPException(status_code=404, detail="not found")
+    return FileResponse(
+        target,
+        media_type=_media_type(rel),
+        headers=_board_file_cache_headers(rel),
+    )
+
+
+@router.get("/notes/{path:path}")
+@router.get("/notes")
+@router.get("/notes/")
+@router.get("/channel/notes/{path:path}")
+@router.get("/channel/notes")
+@router.get("/channel/notes/")
+def channel_notes_files(request: Request, path: str = ""):
+    """爆款笔记静态栏（Hub boardLane=notes）；数据根 = note_boards/latest。"""
+    p = _ui_prefix(request)
+    if not _cookie_ok(request):
+        return RedirectResponse(url=f"{p}/", status_code=302)
+    slash = _trailing_slash_redirect(request, p, "notes")
+    if slash is not None:
+        return slash
+    root = os.path.join(_note_boards_root(), "latest")
+    if not os.path.isdir(root):
+        return HTMLResponse(
+            "<h3>爆款笔记尚未上传</h3>"
+            "<p>请本机运行 <code>python tools/run_note_board_cloud_publish.py</code></p>"
+            f"<p><a href='{p}/hub/?view=ops'>返回比货</a></p>",
+            status_code=404,
+        )
+    rel = (path or "").strip().lstrip("/")
+    if not rel or rel.endswith("/"):
+        rel = "index.html"
     target = _safe_file(root, rel)
     if not os.path.isfile(target):
         raise HTTPException(status_code=404, detail="not found")
