@@ -2452,11 +2452,14 @@ def recompute_member_watch_metrics(*, user_id: int | None = None) -> dict:
         conn.commit()
     finally:
         conn.close()
+    with_snaps = sum(1 for g in gids if snaps_by.get(g))
     return {
         "ok": True,
         "updated_users": len(touched_users),
         "updated_items": updated_items,
-        "goods_with_snaps": len(gids),
+        "watchlist_goods": len(gids),
+        "goods_with_snaps": with_snaps,
+        "backend": "postgres",
     }
 
 
