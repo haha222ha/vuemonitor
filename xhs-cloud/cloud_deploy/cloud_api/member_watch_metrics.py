@@ -290,9 +290,9 @@ def metrics_from_snaps(
         recent_deltas=deltas,
         days_since_added=days_since_added,
     )
-    # 迷你序列 delta 用相邻销量原差（与表「增量」同口径；均摊只留给信号/加速度）
+    # 迷你/曲线序列：最近 30 个采集点；delta=相邻销量原差（与表「增量」同口径）
     mini = []
-    hist_tail = list(enumerate(hist))[-7:]
+    hist_tail = list(enumerate(hist))[-30:]
     for idx, x in hist_tail:
         sold_i = int(x.get("sold_num") or 0)
         if idx > 0:
