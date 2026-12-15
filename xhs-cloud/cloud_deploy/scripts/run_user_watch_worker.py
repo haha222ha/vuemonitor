@@ -49,52 +49,126 @@ def _on_sig(_sig, _frame):
     _STOP = True
 
 
-def _daily_state_path() -> Path:
+def _web_bf_dir() -> Path:
     from cloud_deploy.cloud_api.config import get_settings
 
     root = Path(get_settings().xhs_data_dir or "/opt/xhs-cloud/data") / "web_bf"
     root.mkdir(parents=True, exist_ok=True)
-    return root / "user_watch_daily_state.json"
+    return root
 
 
-def _schedule_enabled() -> bool:
-    """读运维 watch_schedule.json；缺省开启。显式 enabled=false 才跳过每日入队。"""
+def _daily_state_path() -> Path:
+    return _web_bf_dir() / "user_watch_daily_state.json"
+
+
+def _parse_hhmm(raw: str | None, *, default_h: int = 6, default_m: int = 0) -> tuple[int, int]:
+    s = str(raw or "").strip()
+    if len(s) >= 4 and ":" in s:
+        try:
+            hh, mm = s.split(":", 1)[:2]
+            return max(0, min(23, int(hh))), max(0, min(59, int(mm[:2])))
+        except (TypeError, ValueError):
+            pass
+    return default_h, default_m
+
+
+def _resolve_schedule() -> tuple[bool, int, int]:
+    """读 watch_schedule.json 的 enabled + hhmm；缺省开启、时刻回落 DAILY_HOUR:00。
+
+    会员页保存的 hhmm 会同步写到此文件；禁止只认环境变量小时而忽略 UI 设定。
+    """
+    enabled = True
+    hour, minute = DAILY_HOUR, 0
     try:
-        from cloud_deploy.cloud_api.config import get_settings
-
-        p = Path(get_settings().xhs_data_dir or "/opt/xhs-cloud/data") / "web_bf" / "watch_schedule.json"
-        if not p.is_file():
-            return True
-        d = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(d, dict) and "enabled" in d:
-            return bool(d.get("enabled"))
+        p = _web_bf_dir() / "watch_schedule.json"
+        if p.is_file():
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                if "enabled" in d:
+                    enabled = bool(d.get("enabled"))
+                if d.get("hhmm"):
+                    hour, minute = _parse_hhmm(str(d.get("hhmm")), default_h=DAILY_HOUR, default_m=0)
     except Exception:
         pass
-    return True
+    return enabled, hour, minute
+
+
+def _gids_missing_today_snap(db, gids: list[str], today: str) -> list[str]:
+    """今日尚无成功快照的监控货 → 允许补入队（防「写了 daily_state 但采失败/未采」假完成）。"""
+    if not gids:
+        return []
+    try:
+        import psycopg2.extras
+        from cloud_deploy.cloud_api.database_pg import _conn
+
+        conn = _conn()
+        try:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+                c.execute("SET search_path TO xhs_monitor, public")
+                c.execute(
+                    """
+                    SELECT DISTINCT goods_id
+                      FROM watch_goods_snaps
+                     WHERE snap_date = %s::date
+                       AND goods_id = ANY(%s)
+                       AND COALESCE(fetch_status, 'ok') = 'ok'
+                    """,
+                    (today, list(gids)),
+                )
+                have = {
+                    str(r.get("goods_id") or "").strip()
+                    for r in (c.fetchall() or [])
+                    if r and r.get("goods_id")
+                }
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return [g for g in gids if g not in have]
+    except Exception as e:
+        print(f"[user-watch] 查今日快照失败，按全量补入队: {e}", flush=True)
+        return list(gids)
 
 
 def _maybe_daily_enqueue(db, web_bf_store) -> None:
     now = datetime.now()
-    if now.hour < DAILY_HOUR:
+    enabled, hour, minute = _resolve_schedule()
+    if not enabled:
         return
-    if not _schedule_enabled():
+    if (now.hour, now.minute) < (hour, minute):
         return
     today = now.strftime("%Y-%m-%d")
     sp = _daily_state_path()
+    already_marked = False
     try:
         if sp.is_file():
             st = json.loads(sp.read_text(encoding="utf-8"))
             if isinstance(st, dict) and st.get("date") == today:
-                return
+                already_marked = True
     except Exception:
         pass
 
     if not hasattr(db, "list_all_auto_track_watchlist_goods_ids"):
         print("[user-watch] 每日入队跳过：库无 list_all_auto_track_watchlist_goods_ids", flush=True)
         return
-    gids = db.list_all_auto_track_watchlist_goods_ids() or []
-    if not gids:
-        print(f"[user-watch] 每日入队：无 auto_track 监控货 date={today}", flush=True)
+    all_gids = [str(x).strip() for x in (db.list_all_auto_track_watchlist_goods_ids() or []) if len(str(x).strip()) == 24]
+    if already_marked:
+        # 当天已入过队：只补「仍无今日快照」的货，避免假完成后销量停在前几天
+        gids = _gids_missing_today_snap(db, all_gids, today)
+        if not gids:
+            return
+        note_prefix = "cloud_daily_repair"
+        print(
+            f"[user-watch] 补入队缺今日快照 goods={len(gids)}/{len(all_gids)} hhmm={hour:02d}:{minute:02d}",
+            flush=True,
+        )
+    else:
+        gids = all_gids
+        note_prefix = "cloud_daily_auto"
+        if not gids:
+            print(f"[user-watch] 每日入队：无 auto_track 监控货 date={today}", flush=True)
+
     enqueued_batches = 0
     if gids:
         for i in range(0, len(gids), 100):
@@ -106,7 +180,7 @@ def _maybe_daily_enqueue(db, web_bf_store) -> None:
                 rotate_every=0,
                 queue_mode="user_watch",
                 ttl_sec=43200,
-                note=f"cloud_daily_auto n={len(chunk)}",
+                note=f"{note_prefix} n={len(chunk)}",
             )
             if res.get("ok"):
                 enqueued_batches += 1
@@ -116,8 +190,11 @@ def _maybe_daily_enqueue(db, web_bf_store) -> None:
             {
                 "date": today,
                 "at": now.strftime("%Y-%m-%d %H:%M:%S"),
+                "hhmm": f"{hour:02d}:{minute:02d}",
                 "goods_count": len(gids),
+                "all_auto_track": len(all_gids),
                 "batches": enqueued_batches,
+                "mode": note_prefix,
             },
             ensure_ascii=False,
             indent=2,
@@ -127,7 +204,8 @@ def _maybe_daily_enqueue(db, web_bf_store) -> None:
     )
     tmp.replace(sp)
     print(
-        f"[user-watch] 每日自动入队完成 date={today} goods={len(gids)} batches={enqueued_batches}",
+        f"[user-watch] 每日自动入队完成 date={today} hhmm={hour:02d}:{minute:02d} "
+        f"goods={len(gids)} batches={enqueued_batches} mode={note_prefix}",
         flush=True,
     )
 
@@ -269,8 +347,10 @@ def main() -> None:
     signal.signal(signal.SIGINT, _on_sig)
     signal.signal(signal.SIGTERM, _on_sig)
 
+    en, hh, mm = _resolve_schedule()
     print(
-        f"[user-watch] 启动 worker={WORKER_ID} workers={WORKERS} poll={POLL_SEC}s daily_hour={DAILY_HOUR}",
+        f"[user-watch] 启动 worker={WORKER_ID} workers={WORKERS} poll={POLL_SEC}s "
+        f"schedule={'on' if en else 'off'}@{hh:02d}:{mm:02d} (env_fallback_h={DAILY_HOUR})",
         flush=True,
     )
     if args.once or not args.loop:

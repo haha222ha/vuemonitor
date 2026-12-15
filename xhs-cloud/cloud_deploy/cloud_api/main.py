@@ -1046,6 +1046,20 @@ def member_watchlist_schedule_status(user: dict = Depends(current_member)):
     done_today, run_at = _member_manual_done_today(uid)
     enabled = True
     hhmm = "09:15"
+    # 先读 worker 实际用的全局文件，再被会员 cfg 覆盖（保存时会双向同步）
+    try:
+        from cloud_deploy.cloud_api.config import get_settings
+
+        gp = os.path.join(get_settings().xhs_data_dir or "/opt/xhs-cloud/data", "web_bf", "watch_schedule.json")
+        if os.path.isfile(gp):
+            gcfg = _j.loads(open(gp, encoding="utf-8").read())
+            if isinstance(gcfg, dict):
+                if "enabled" in gcfg:
+                    enabled = bool(gcfg["enabled"])
+                if gcfg.get("hhmm"):
+                    hhmm = str(gcfg["hhmm"])[:5]
+    except Exception:
+        pass
     p = _member_manual_run_state_path(uid) + ".cfg.json"
     try:
         if os.path.isfile(p):
@@ -1066,6 +1080,43 @@ def member_watchlist_schedule_status(user: dict = Depends(current_member)):
         "workers_cap": 3,
         "scheme": "1x3",
     }
+
+
+def _sync_global_watch_schedule(cfg: dict) -> None:
+    """会员页保存的 enabled/hhmm 同步到 worker 实际读取的 watch_schedule.json。"""
+    import json as _j
+
+    try:
+        from cloud_deploy.cloud_api.config import get_settings
+
+        sched_dir = os.path.join(get_settings().xhs_data_dir or "/opt/xhs-cloud/data", "web_bf")
+        os.makedirs(sched_dir, exist_ok=True)
+        sched_path = os.path.join(sched_dir, "watch_schedule.json")
+    except Exception:
+        sched_path = "/tmp/xhs_watch_schedule.json"
+    cur: dict = {"enabled": True, "hhmm": "09:15", "cloud_enqueue": True}
+    try:
+        if os.path.isfile(sched_path):
+            old = _j.loads(open(sched_path, encoding="utf-8").read())
+            if isinstance(old, dict):
+                cur.update(old)
+    except Exception:
+        pass
+    if "enabled" in cfg:
+        cur["enabled"] = bool(cfg.get("enabled"))
+    if cfg.get("hhmm"):
+        cur["hhmm"] = str(cfg.get("hhmm"))[:5]
+    cur["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cur["updated_from"] = "member_schedule"
+    try:
+        with open(sched_path, "w", encoding="utf-8") as f:
+            _j.dump(cur, f, ensure_ascii=False, indent=2)
+    except OSError:
+        try:
+            with open("/tmp/xhs_watch_schedule.json", "w", encoding="utf-8") as f:
+                _j.dump(cur, f, ensure_ascii=False, indent=2)
+        except OSError:
+            pass
 
 
 @app.post("/api/v1/member/watchlist/schedule")
@@ -1097,6 +1148,8 @@ async def member_watchlist_schedule_save(request: Request, user: dict = Depends(
             _j.dump(cur, f, ensure_ascii=False, indent=2)
     except Exception as e:
         return JSONResponse({"ok": False, "error": f"保存失败: {e}"}, status_code=500)
+    # worker 只读全局 watch_schedule.json；会员设定必须落到同一文件，否则 UI 时刻无效
+    _sync_global_watch_schedule(cur)
     done_today, run_at = _member_manual_done_today(uid)
     return {
         "ok": True,

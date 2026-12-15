@@ -230,7 +230,8 @@ def metrics_from_snaps(
             "metrics_at": _now(),
         }
     deltas, last_gap = _normalized_daily_series(hist)
-    d1, s3, a3, sig = compute_signal_from_snaps(hist)
+    # 信号/加速度仍可用均摊序列；展示用「增量」必须=末两次采集销量原差（禁跨日均摊冒充）
+    _d1_avg, s3, a3, sig = compute_signal_from_snaps(hist)
     smeta = SIGNAL_META.get(sig, SIGNAL_META["seed"])
     latest = hist[-1]
     sold_now = int(latest.get("sold_num") or 0)
@@ -240,11 +241,13 @@ def metrics_from_snaps(
             sold_before = int(hist[-2].get("sold_num") or 0)
         except (TypeError, ValueError):
             sold_before = None
-    if sold_before is None and d1 is not None:
-        try:
-            sold_before = max(0, sold_now - int(d1))
-        except (TypeError, ValueError):
-            sold_before = None
+    # 监控表「增量」= 末次销量 − 上次采集销量（与「销量变化」同口径）
+    if sold_before is not None:
+        d1 = int(sold_now) - int(sold_before)
+    elif len(deltas) >= 1:
+        d1 = int(deltas[-1])
+    else:
+        d1 = 0
     sum3 = _sum_delta_window(hist, 3) or s3
     sum7 = _sum_delta_window(hist, 7) or sum3
     sum15 = _sum_delta_window(hist, 15)
@@ -287,14 +290,25 @@ def metrics_from_snaps(
         recent_deltas=deltas,
         days_since_added=days_since_added,
     )
-    mini = [
-        {
-            "date": str(x.get("snap_date") or "")[:10],
-            "sold": int(x.get("sold_num") or 0),
-            "delta": int(deltas[idx]) if idx < len(deltas) else int(x.get("delta_1d") or 0),
-        }
-        for idx, x in list(enumerate(hist))[-7:]
-    ]
+    # 迷你序列 delta 用相邻销量原差（与表「增量」同口径；均摊只留给信号/加速度）
+    mini = []
+    hist_tail = list(enumerate(hist))[-7:]
+    for idx, x in hist_tail:
+        sold_i = int(x.get("sold_num") or 0)
+        if idx > 0:
+            try:
+                raw_delta = sold_i - int(hist[idx - 1].get("sold_num") or 0)
+            except (TypeError, ValueError):
+                raw_delta = int(deltas[idx]) if idx < len(deltas) else int(x.get("delta_1d") or 0)
+        else:
+            raw_delta = 0
+        mini.append(
+            {
+                "date": str(x.get("snap_date") or "")[:10],
+                "sold": sold_i,
+                "delta": int(raw_delta),
+            }
+        )
     out = {
         "sold_num": sold_now,
         "sold": sold_now,
