@@ -2416,14 +2416,27 @@ def channel_ledger_goods_spark_api(
     ids: str = "",
     days: int = 120,
 ):
-    """可见行短名单曲线；禁止前端触发全库 sparks 下载。"""
+    """可见行短名单曲线；禁止前端触发全库 sparks 下载。
+
+    若该货在 watch_goods_snaps 有日更，叠到轴上（全员生效，防底账末采落后）。
+    """
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
     id_list = [x.strip() for x in str(ids or "").split(",") if x.strip()]
     try:
         from cloud_deploy.cloud_api.channel_board_ledger import goods_spark_ledger
+        from cloud_deploy.cloud_api.member_watch_metrics import overlay_watch_on_spark_series
 
         payload = goods_spark_ledger(ids=id_list, days=int(days or 120))
+        if isinstance(payload, dict) and isinstance(payload.get("series"), dict):
+            payload["series"] = overlay_watch_on_spark_series(payload["series"])
+            # 底账未命中但有监控快照的 id 也补上
+            miss = [g for g in id_list if g not in (payload.get("series") or {})]
+            if miss:
+                extra = overlay_watch_on_spark_series({g: {} for g in miss})
+                payload["series"].update({k: v for k, v in extra.items() if v})
+                payload["n_hit"] = len(payload["series"])
+            payload["watch_overlay"] = True
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=f"sparks 分片未就绪: {e}") from e
     except Exception as e:
@@ -2558,16 +2571,38 @@ def channel_goods_dossier_api(
         )
     hits = _load_cycle_hits_from_board(gid)
     board = _board_row_from_pg(gid)
+    spark: dict[str, Any] = {}
+    try:
+        from cloud_deploy.cloud_api.channel_board_ledger import goods_spark_ledger
+        from cloud_deploy.cloud_api.member_watch_metrics import overlay_watch_on_spark_series
+
+        pack = goods_spark_ledger(ids=[gid], days=max(14, min(int(days or 90), 120)))
+        series = overlay_watch_on_spark_series((pack or {}).get("series") or {gid: {}})
+        if isinstance(series.get(gid), dict):
+            spark = series[gid]
+    except Exception:
+        try:
+            from cloud_deploy.cloud_api.member_watch_metrics import (
+                load_watch_snap_points_by_goods,
+                merge_watch_points_into_spark,
+            )
+
+            pts = (load_watch_snap_points_by_goods([gid]) or {}).get(gid) or []
+            if pts:
+                spark = merge_watch_points_into_spark({}, pts)
+        except Exception:
+            spark = {}
     payload = {
         "ok": True,
         "goods_id": gid,
         "board": board,
-        "spark": {},
+        "spark": spark,
         "cycle_hits": hits,
         "cycle_hits_n": len(hits),
-        "served_from": "cycle_index+board_pg",
-        "note": "云端无 sold_history；日序回落包内 GROWTH_CURVES / axis",
+        "served_from": "cycle_index+board_pg+watch_overlay",
+        "note": "日序=比货 spark ∪ 监控 watch_goods_snaps（全员）",
         "days": max(14, min(int(days or 90), 120)),
+        "watch_overlay": bool(spark.get("watch_overlay")),
     }
     return JSONResponse(payload, headers={**_NO_STORE, "X-Channel-Board": "1"})
 

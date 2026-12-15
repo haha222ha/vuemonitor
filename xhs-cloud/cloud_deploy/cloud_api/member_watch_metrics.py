@@ -396,7 +396,7 @@ def flatten_watch_row(row: Any) -> dict[str, Any]:
     if meta:
         item["meta"] = meta
         for k in (
-            "sold_num", "sold", "delta", "track_delta_1d",
+            "sold_num", "sold", "sold_before", "sold_after", "delta", "track_delta_1d",
             "sum_delta_3d", "sum_delta_7d", "sum_delta_15d", "sum_delta_30d",
             "actual_gr", "actual_vsr", "a_3d", "track_a_3d", "track_mini_series",
             "track_snap_days", "track_last_date", "track_signal", "track_signal_label", "track_signal_tone",
@@ -410,6 +410,128 @@ def flatten_watch_row(row: Any) -> dict[str, Any]:
         item["sold_num"] = item["sold"]
     item["_max_items"] = MAX_MEMBER_WATCHLIST
     return item
+
+
+def merge_watch_points_into_spark(
+    board_spark: dict[str, Any] | None,
+    watch_points: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """把 watch_goods_snaps 盖到比货 spark 轴上（全员共用；防底账末采落后盖掉监控日更）。"""
+    base = dict(board_spark or {}) if isinstance(board_spark, dict) else {}
+    by_day: dict[str, int] = {}
+    for p in base.get("axis_30d") or []:
+        if not isinstance(p, dict):
+            continue
+        d = str(p.get("d") or p.get("date") or "")[:10]
+        if len(d) < 10 or p.get("sold") is None:
+            continue
+        try:
+            by_day[d] = int(p.get("sold") or 0)
+        except (TypeError, ValueError):
+            continue
+    for p in watch_points or []:
+        if not isinstance(p, dict):
+            continue
+        d = str(p.get("snap_date") or p.get("date") or p.get("d") or "")[:10]
+        if len(d) < 10:
+            continue
+        raw = p.get("sold_num")
+        if raw is None:
+            raw = p.get("sold")
+        if raw is None:
+            continue
+        try:
+            by_day[d] = int(raw or 0)
+        except (TypeError, ValueError):
+            continue
+    days = sorted(by_day.keys())
+    if not days:
+        return base
+    axis: list[dict[str, Any]] = []
+    prev: int | None = None
+    for d in days:
+        sold = int(by_day[d])
+        delta = 0 if prev is None else (sold - prev)
+        axis.append({"d": d, "sold": sold, "delta": delta})
+        prev = sold
+    last30 = axis[-30:]
+    last14 = axis[-14:]
+    out = dict(base)
+    out["axis_30d"] = last30
+    out["first_snap"] = axis[0]["d"]
+    out["last_snap"] = axis[-1]["d"]
+    out["days_tracked"] = len(axis)
+    out["spark_labels"] = [x["d"] for x in last14]
+    out["spark_sold_14d"] = [x["sold"] for x in last14]
+    out["spark_hit_14d"] = [1 for _ in last14]
+    out["spark_14d"] = [max(0, int(x["delta"])) for x in last14]
+    out["watch_overlay"] = True
+    return out
+
+
+def load_watch_snap_points_by_goods(goods_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """批量读 watch_goods_snaps（全库去重，不按 user 过滤）。"""
+    clean = [str(g).strip() for g in (goods_ids or []) if len(str(g).strip()) == 24]
+    if not clean:
+        return {}
+    try:
+        from cloud_deploy.cloud_api.database_pg import _conn
+        import psycopg2.extras
+    except Exception:
+        return {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    conn = _conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as c:
+            c.execute("SET search_path TO xhs_monitor, public")
+            c.execute(
+                """
+                SELECT goods_id, snap_date::text AS snap_date, sold_num
+                  FROM watch_goods_snaps
+                 WHERE goods_id = ANY(%s)
+                   AND COALESCE(fetch_status, 'ok') IN ('ok', 'board_seed')
+                 ORDER BY goods_id, snap_date ASC
+                """,
+                (clean,),
+            )
+            for r in c.fetchall() or []:
+                gid = str(r.get("goods_id") or "").strip()
+                if not gid:
+                    continue
+                out.setdefault(gid, []).append(
+                    {
+                        "snap_date": str(r.get("snap_date") or "")[:10],
+                        "sold_num": int(r.get("sold_num") or 0),
+                    }
+                )
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    return out
+
+
+def overlay_watch_on_spark_series(series: dict[str, Any]) -> dict[str, Any]:
+    """对 goods-spark 返回的 series 逐货叠监控快照（管理员/会员同一份）。"""
+    if not isinstance(series, dict) or not series:
+        return series or {}
+    watch_by = load_watch_snap_points_by_goods(list(series.keys()))
+    if not watch_by:
+        return series
+    merged: dict[str, Any] = {}
+    for gid, sp in series.items():
+        pts = watch_by.get(str(gid)) or []
+        if not pts:
+            merged[gid] = sp
+            continue
+        merged[gid] = merge_watch_points_into_spark(sp if isinstance(sp, dict) else {}, pts)
+    # 底账无 spark 但有监控快照的货也补一条轴
+    for gid, pts in watch_by.items():
+        if gid in merged or not pts:
+            continue
+        merged[gid] = merge_watch_points_into_spark({}, pts)
+    return merged
 
 
 def merge_meta(old: Any, metrics: dict[str, Any]) -> str:
