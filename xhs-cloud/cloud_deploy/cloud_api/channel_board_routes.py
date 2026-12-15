@@ -1844,6 +1844,55 @@ def channel_workbench_files(request: Request, path: str = ""):
     )
 
 
+def _notes_rel_wants_data(rel: str) -> bool:
+    """分片/曲线等数据请求：禁止 302 成登录 HTML（前端会 JSON.parse 炸）。"""
+    low = (rel or "").strip().lstrip("/").lower()
+    if not low:
+        return False
+    return low.endswith((".json", ".js", ".css", ".map", ".woff2", ".png", ".jpg", ".webp"))
+
+
+def _serve_note_board_file(request: Request, path: str = "", *, api_style: bool = False):
+    """爆款笔记静态文件：note_boards/latest。api_style 时未登录/缺文件一律 JSON。"""
+    p = _ui_prefix(request)
+    rel = (path or "").strip().lstrip("/")
+    wants_data = _notes_rel_wants_data(rel) or api_style
+    if not _cookie_ok(request):
+        if wants_data:
+            raise HTTPException(status_code=401, detail="未登录")
+        return RedirectResponse(url=f"{p}/", status_code=302)
+    if not api_style:
+        slash = _trailing_slash_redirect(request, p, "notes")
+        if slash is not None:
+            return slash
+    root = os.path.join(_note_boards_root(), "latest")
+    if not os.path.isdir(root):
+        if wants_data:
+            raise HTTPException(status_code=404, detail="note board not uploaded")
+        return HTMLResponse(
+            "<h3>爆款笔记尚未上传</h3>"
+            "<p>请本机运行 <code>python tools/run_note_board_cloud_publish.py</code></p>"
+            f"<p><a href='{p}/hub/?view=ops'>返回比货</a></p>",
+            status_code=404,
+        )
+    # 禁止把 *.json 误落到 index.html（nginx/旧 SPA 回退同源症状）
+    if not rel or (rel.endswith("/") and not wants_data):
+        rel = "index.html"
+    if rel.endswith("/") and wants_data:
+        raise HTTPException(status_code=404, detail="not found")
+    target = _safe_file(root, rel)
+    if not os.path.isfile(target):
+        raise HTTPException(status_code=404, detail="not found")
+    # 双保险：数据路径不得回 HTML 壳
+    if wants_data and str(target).lower().endswith((".html", ".htm")):
+        raise HTTPException(status_code=404, detail="not a data file")
+    return FileResponse(
+        target,
+        media_type=_media_type(rel),
+        headers=_board_file_cache_headers(rel),
+    )
+
+
 @router.get("/notes/{path:path}")
 @router.get("/notes")
 @router.get("/notes/")
@@ -1852,31 +1901,14 @@ def channel_workbench_files(request: Request, path: str = ""):
 @router.get("/channel/notes/")
 def channel_notes_files(request: Request, path: str = ""):
     """爆款笔记静态栏（Hub boardLane=notes）；数据根 = note_boards/latest。"""
-    p = _ui_prefix(request)
-    if not _cookie_ok(request):
-        return RedirectResponse(url=f"{p}/", status_code=302)
-    slash = _trailing_slash_redirect(request, p, "notes")
-    if slash is not None:
-        return slash
-    root = os.path.join(_note_boards_root(), "latest")
-    if not os.path.isdir(root):
-        return HTMLResponse(
-            "<h3>爆款笔记尚未上传</h3>"
-            "<p>请本机运行 <code>python tools/run_note_board_cloud_publish.py</code></p>"
-            f"<p><a href='{p}/hub/?view=ops'>返回比货</a></p>",
-            status_code=404,
-        )
-    rel = (path or "").strip().lstrip("/")
-    if not rel or rel.endswith("/"):
-        rel = "index.html"
-    target = _safe_file(root, rel)
-    if not os.path.isfile(target):
-        raise HTTPException(status_code=404, detail="not found")
-    return FileResponse(
-        target,
-        media_type=_media_type(rel),
-        headers=_board_file_cache_headers(rel),
-    )
+    return _serve_note_board_file(request, path, api_style=False)
+
+
+@router.get("/api/notes-board/{path:path}")
+@router.get("/channel/api/notes-board/{path:path}")
+def channel_notes_board_api_files(request: Request, path: str = ""):
+    """笔记分片备用入口（走 /api，避开部分 nginx 把 /notes/*.json 回成 HTML）。"""
+    return _serve_note_board_file(request, path, api_style=True)
 
 
 def _member_user_from_request(request: Request) -> dict | None:
