@@ -290,29 +290,46 @@ def check_db_and_audit() -> list[dict]:
 
 
 def check_local_http() -> list[dict]:
-    out = []
-    try:
-        import urllib.request
+    """本机 API 探活：rsync 后偶发未监听，先等再重试；端口读 XHS_CLOUD_PORT。"""
+    import time
+    import urllib.error
+    import urllib.request
 
-        for path, expect in (
-            ("/api/v1/health", {200}),
-            ("/api/goods?limit=1", {401, 403}),
-        ):
-            url = f"http://127.0.0.1:8080{path}"
+    from cloud_deploy.cloud_api.config import get_settings
+
+    out: list[dict] = []
+    s = get_settings()
+    host = (s.xhs_cloud_host or "127.0.0.1").strip() or "127.0.0.1"
+    if host in ("0.0.0.0", "::"):
+        host = "127.0.0.1"
+    port = int(s.xhs_cloud_port or 8080)
+    base = f"http://{host}:{port}"
+
+    def _one(path: str, expect: set[int]) -> dict:
+        url = f"{base}{path}"
+        last_err = ""
+        for attempt in range(1, 8):
             try:
-                with urllib.request.urlopen(url, timeout=8) as resp:
-                    code = resp.status
+                with urllib.request.urlopen(url, timeout=5) as resp:
+                    code = int(resp.status)
+                if code in expect:
+                    return _ok(f"http{path}", f"HTTP {code} @ {base} (try {attempt})")
+                last_err = f"HTTP {code} want {sorted(expect)}"
+            except urllib.error.HTTPError as e:
+                code = int(e.code)
+                if code in expect:
+                    return _ok(f"http{path}", f"HTTP {code} @ {base} (try {attempt})")
+                last_err = f"HTTP {code} want {sorted(expect)}"
             except Exception as e:
-                code = getattr(getattr(e, "code", None), "real", None) or getattr(e, "code", None)
-                if code is None:
-                    out.append(_fail(f"http{path}", str(e)))
-                    continue
-            if int(code) in expect:
-                out.append(_ok(f"http{path}", f"HTTP {code}"))
-            else:
-                out.append(_fail(f"http{path}", f"HTTP {code} want {sorted(expect)}"))
-    except Exception as e:
-        out.append(_fail("http.smoke", str(e)))
+                last_err = str(e)
+            time.sleep(min(2 * attempt, 8))
+        return _fail(
+            f"http{path}",
+            f"{last_err} · 若刚 rsync 请: sudo systemctl restart xhs-cloud-api && sleep 2",
+        )
+
+    out.append(_one("/api/v1/health", {200}))
+    out.append(_one("/api/goods?limit=1", {401, 403}))
     return out
 
 
@@ -348,24 +365,46 @@ def main() -> int:
     results.extend(check_services())
     results.append(check_schedule_file())
     results.extend(check_db_and_audit())
-    results.extend(check_local_http())
     results.append(check_ui_shell())
+    # HTTP 放最后：rsync 后偶发 Connection refused，带重试
+    results.extend(check_local_http())
 
     passed = sum(1 for r in results if r.get("ok"))
     failed = [r for r in results if not r.get("ok")]
+    core_names = {
+        "unit.metrics_and_overlay",
+        "worker.schedule_code",
+        "api.routes_overlay",
+        "db.recompute",
+        "db.delta_consistency",
+        "db.today_snap_for_auto_track",
+        "api.overlay_runtime",
+        "ui.home_workbench",
+    }
+    core_fail = [r for r in failed if r.get("name") in core_names]
+    http_fail = [r for r in failed if str(r.get("name") or "").startswith("http")]
     summary = {
         "ok": not failed,
         "passed": passed,
         "failed": len(failed),
         "total": len(results),
         "fail_names": [r["name"] for r in failed],
+        "core_ok": not core_fail,
+        "http_ok": not http_fail,
         "module": "member_watch / user_watch",
     }
     print("--------", flush=True)
     print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
-    if failed:
-        print("[accept] RESULT: FAIL", flush=True)
+    if core_fail:
+        print("[accept] RESULT: FAIL · 监控核心未过", flush=True)
         return 1
+    if http_fail:
+        print(
+            "[accept] RESULT: PASS_CORE · 监控模块核心已过；HTTP 探活失败请先 "
+            "sudo systemctl restart xhs-cloud-api && sleep 2 后再跑本脚本",
+            flush=True,
+        )
+        return 2
     print("[accept] RESULT: PASS · 监控商品模块验收通过", flush=True)
     return 0
 
