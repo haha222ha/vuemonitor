@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """云端监控采集诊断（必须 bootstrap .env，否则会误连空 SQLite）。
 
-用法（云机）:
-  cd /opt/xhs-cloud && sudo python3 cloud_deploy/scripts/diag_user_watch.py
-  cd /opt/xhs-cloud && sudo python3 cloud_deploy/scripts/diag_user_watch.py --recompute
+用法（云机 · 必须用 venv，系统 python3 无 psycopg2）:
+  cd /opt/xhs-cloud && sudo ./venv/bin/python cloud_deploy/scripts/diag_user_watch.py
+  cd /opt/xhs-cloud && sudo ./venv/bin/python cloud_deploy/scripts/diag_user_watch.py --recompute
 """
 from __future__ import annotations
 
@@ -11,6 +11,35 @@ import argparse
 import json
 import os
 import sys
+
+
+def _reexec_venv_if_needed() -> None:
+    """系统 python3 常无 psycopg2；与 xhs-cloud-api / xhs-user-watch 同款 venv 再跑。"""
+    try:
+        import psycopg2  # noqa: F401
+
+        return
+    except ImportError:
+        pass
+    script = os.path.abspath(__file__)
+    here = os.path.dirname(script)
+    cloud_root = os.path.dirname(os.path.dirname(here))
+    vpy = os.path.join(cloud_root, "venv", "bin", "python")
+    if not os.path.isfile(vpy):
+        print(
+            "[diag] ERROR: 当前解释器无 psycopg2，且找不到 "
+            f"{vpy}。请改用: sudo /opt/xhs-cloud/venv/bin/python {script} --recompute",
+            flush=True,
+        )
+        raise SystemExit(3)
+    if os.path.samefile(sys.executable, vpy):
+        print("[diag] ERROR: venv python 仍无 psycopg2，请先 host-update 装依赖", flush=True)
+        raise SystemExit(3)
+    print(f"[diag] re-exec venv: {vpy}", flush=True)
+    os.execv(vpy, [vpy, script, *sys.argv[1:]])
+
+
+_reexec_venv_if_needed()
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CLOUD_ROOT = os.path.dirname(os.path.dirname(SCRIPT_DIR))
