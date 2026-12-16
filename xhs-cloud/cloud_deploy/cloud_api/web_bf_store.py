@@ -845,9 +845,12 @@ def claim_batch(
             ]
             pending.sort(key=lambda x: x[0])
             if prefer:
-                # 硬约束：除 Mac 专用 board_refresh 外，只要队列有 user_watch 必须绝对置顶优先
+                # 硬约束：除盯梢专用 board_refresh* 外，只要队列有 user_watch 必须绝对置顶优先
                 eff_prefer = list(prefer)
-                if eff_prefer != ["board_refresh"] and "user_watch" not in eff_prefer:
+                prefer_all_refresh = bool(eff_prefer) and all(
+                    str(m).startswith("board_refresh") for m in eff_prefer
+                )
+                if (not prefer_all_refresh) and "user_watch" not in eff_prefer:
                     eff_prefer = ["user_watch"] + eff_prefer
                 by_mode: dict[str, list[tuple[str, str, dict]]] = {}
                 for item in pending:
@@ -865,7 +868,14 @@ def claim_batch(
                 for item in pending:
                     qm = str(item[2].get("queue_mode") or "").strip().lower() or "mixed"
                     by_mode_def.setdefault(qm, []).append(item)
-                for mode in ("user_watch", "board_refresh", "mixed", "hot_tail"):
+                for mode in (
+                    "user_watch",
+                    "board_refresh_mac",
+                    "board_refresh_win",
+                    "board_refresh",
+                    "mixed",
+                    "hot_tail",
+                ):
                     cands = by_mode_def.get(mode) or []
                     if cands:
                         _c, bid, row = cands[0]
@@ -876,8 +886,10 @@ def claim_batch(
                     picked = (bid, row)
 
         if picked is None:
-            # 无 pending：从全量 lap 池自切一块再领（仅当未限制 mode，或允许 board_refresh）
-            allow_lap = (not prefer) or ("board_refresh" in prefer)
+            # 无 pending：从全量 lap 池自切一块再领（仅当未限制 mode，或允许 board_refresh*）
+            allow_lap = (not prefer) or any(
+                str(m).startswith("board_refresh") for m in prefer
+            )
             if allow_lap:
                 pool = _load_json(_lap_pool_path(), _empty_lap_pool())
                 cut = _materialize_lap_chunk_locked(batches, pool)
