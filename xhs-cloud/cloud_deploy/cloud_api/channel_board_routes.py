@@ -262,6 +262,13 @@ def _note_boards_root() -> str:
     return os.path.join(get_settings().xhs_data_dir, "note_boards")
 
 
+def _store_boards_root() -> str:
+    """店铺信息静态包（与商品/笔记包分流）。"""
+    from cloud_deploy.cloud_api.config import get_settings
+
+    return os.path.join(get_settings().xhs_data_dir, "store_boards")
+
+
 def _cycle_report_root() -> str:
     return os.path.join(_boards_root(), "cycle_report")
 
@@ -1426,6 +1433,109 @@ async def sync_channel_notes_upload(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _ingest_store_board_zip(zip_path: str) -> dict[str, Any]:
+    """店铺信息静态包 → store_boards/{date}+latest；对外 /channel/stores/。"""
+    if not str(zip_path).lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="仅支持 zip")
+    if not os.path.isfile(zip_path):
+        raise HTTPException(status_code=400, detail="zip 不存在")
+
+    tmp_dir = tempfile.mkdtemp(prefix="xhs-channel-stores-")
+    try:
+        extract_root = os.path.join(tmp_dir, "extract")
+        os.makedirs(extract_root, exist_ok=True)
+        from cloud_deploy.cloud_api.zip_safe import safe_extractall
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                safe_extractall(zf, extract_root)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+
+        report_dir = ""
+        for root, dirs, files in os.walk(extract_root):
+            if "index.html" in files and "shards" in dirs:
+                report_dir = root
+                break
+            if "index.html" in files and "store_board_cloud.json" in files:
+                report_dir = root
+                break
+        if not report_dir:
+            raise HTTPException(
+                status_code=400,
+                detail="zip 内未找到店铺信息目录（需 index.html + shards/）",
+            )
+
+        man_path = os.path.join(report_dir, "shards", "manifest.json")
+        if not os.path.isfile(man_path):
+            raise HTTPException(status_code=400, detail="缺 shards/manifest.json")
+        try:
+            with open(man_path, encoding="utf-8") as f:
+                man = json.load(f) or {}
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"manifest 无法解析: {e}") from e
+        if isinstance(man, dict) and (man.get("slim") or man.get("full_coverage") is False):
+            raise HTTPException(status_code=400, detail="拒绝非全量/瘦包店铺 manifest")
+
+        marker_path = os.path.join(report_dir, "store_board_cloud.json")
+        marker: dict[str, Any] = {}
+        if os.path.isfile(marker_path):
+            with open(marker_path, encoding="utf-8") as f:
+                marker = json.load(f) or {}
+        report_date = str(marker.get("report_date") or "")[:10]
+        if not report_date:
+            report_date = datetime.now().strftime("%Y-%m-%d")
+
+        sb_root = _store_boards_root()
+        dest_live = os.path.join(sb_root, report_date)
+        os.makedirs(sb_root, exist_ok=True)
+        if os.path.isdir(dest_live):
+            shutil.rmtree(dest_live)
+        shutil.copytree(report_dir, dest_live)
+
+        latest = os.path.join(sb_root, "latest")
+        if os.path.isdir(latest):
+            shutil.rmtree(latest)
+        shutil.copytree(dest_live, latest)
+
+        items_n = 0
+        try:
+            items_n = int(man.get("items_exported") or man.get("items_total") or 0)
+        except Exception:
+            items_n = 0
+
+        return {
+            "ok": True,
+            "report_date": report_date,
+            "view_url": "/channel/stores/",
+            "live_dir": dest_live,
+            "hub_url": "/channel/hub/?view=ops&lane=stores",
+            "items_exported": items_n,
+        }
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@router.post("/api/v1/sync/channel-stores-upload")
+async def sync_channel_stores_upload(
+    file: UploadFile = File(...),
+    _: None = Depends(verify_sync_key),
+):
+    """本机店铺信息静态包 → /channel/stores/（独立 store_boards）。"""
+    filename = os.path.basename(file.filename or "channel-stores.zip")
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="仅支持 zip")
+
+    tmp_dir = tempfile.mkdtemp(prefix="xhs-channel-stores-up-")
+    zip_path = os.path.join(tmp_dir, filename)
+    try:
+        with open(zip_path, "wb") as out:
+            shutil.copyfileobj(file.file, out)
+        return _ingest_store_board_zip(zip_path)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _ingest_cycle_report_zip(zip_path: str) -> dict[str, Any]:
     """选品报告整包 → /channel/report/（解压打开；同套 index.html + data.js）。"""
     from cloud_deploy.cloud_api import database as db
@@ -1909,6 +2019,63 @@ def channel_notes_files(request: Request, path: str = ""):
 def channel_notes_board_api_files(request: Request, path: str = ""):
     """笔记分片备用入口（走 /api，避开部分 nginx 把 /notes/*.json 回成 HTML）。"""
     return _serve_note_board_file(request, path, api_style=True)
+
+
+def _serve_store_board_file(request: Request, path: str = "", *, api_style: bool = False):
+    """店铺信息静态文件：store_boards/latest。"""
+    p = _ui_prefix(request)
+    rel = (path or "").strip().lstrip("/")
+    wants_data = _notes_rel_wants_data(rel) or api_style
+    if not _cookie_ok(request):
+        if wants_data:
+            raise HTTPException(status_code=401, detail="未登录")
+        return RedirectResponse(url=f"{p}/", status_code=302)
+    if not api_style:
+        slash = _trailing_slash_redirect(request, p, "stores")
+        if slash is not None:
+            return slash
+    root = os.path.join(_store_boards_root(), "latest")
+    if not os.path.isdir(root):
+        if wants_data:
+            raise HTTPException(status_code=404, detail="store board not uploaded")
+        return HTMLResponse(
+            "<h3>店铺信息尚未上传</h3>"
+            "<p>请本机运行 <code>python tools/publish_store_board_cloud.py</code></p>"
+            f"<p><a href='{p}/hub/?view=ops'>返回比货</a></p>",
+            status_code=404,
+        )
+    if not rel or (rel.endswith("/") and not wants_data):
+        rel = "index.html"
+    if rel.endswith("/") and wants_data:
+        raise HTTPException(status_code=404, detail="not found")
+    target = _safe_file(root, rel)
+    if not os.path.isfile(target):
+        raise HTTPException(status_code=404, detail="not found")
+    if wants_data and str(target).lower().endswith((".html", ".htm")):
+        raise HTTPException(status_code=404, detail="not a data file")
+    return FileResponse(
+        target,
+        media_type=_media_type(rel),
+        headers=_board_file_cache_headers(rel),
+    )
+
+
+@router.get("/stores/{path:path}")
+@router.get("/stores")
+@router.get("/stores/")
+@router.get("/channel/stores/{path:path}")
+@router.get("/channel/stores")
+@router.get("/channel/stores/")
+def channel_stores_files(request: Request, path: str = ""):
+    """店铺信息静态栏（Hub boardLane=stores）。"""
+    return _serve_store_board_file(request, path, api_style=False)
+
+
+@router.get("/api/stores-board/{path:path}")
+@router.get("/channel/api/stores-board/{path:path}")
+def channel_stores_board_api_files(request: Request, path: str = ""):
+    """店铺分片备用入口（走 /api）。"""
+    return _serve_store_board_file(request, path, api_style=True)
 
 
 def _member_user_from_request(request: Request) -> dict | None:
