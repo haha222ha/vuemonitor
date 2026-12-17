@@ -1988,6 +1988,9 @@ def _serve_note_board_file(request: Request, path: str = "", *, api_style: bool 
     # 禁止把 *.json 误落到 index.html（nginx/旧 SPA 回退同源症状）
     if not rel or (rel.endswith("/") and not wants_data):
         rel = "index.html"
+    # 防逆向：禁止普通会员直接静态下载全量 hot_note_skus.json（必须走 /api/v1/hot-skus 后端物理截断分页）
+    if os.path.basename(rel).lower() == "hot_note_skus.json" and not _is_ops_or_admin(request):
+        raise HTTPException(status_code=403, detail="需高阶版或管理员权限")
     if rel.endswith("/") and wants_data:
         raise HTTPException(status_code=404, detail="not found")
     target = _safe_file(root, rel)
@@ -2482,6 +2485,94 @@ def channel_ops_role_api(request: Request):
         raise HTTPException(status_code=401, detail="未登录")
     return JSONResponse(
         {"ok": True, "is_ops_admin": _is_ops_or_admin(request)},
+        headers={**_NO_STORE, "X-Channel-Board": "1"},
+    )
+
+
+@router.get("/api/v1/hot-skus")
+@router.get("/channel/api/v1/hot-skus")
+def channel_hot_skus_api(
+    request: Request,
+    q: str = "",
+    scene: str = "",
+    preset: str = "",
+    sort: str = "priority",
+    page: int = 1,
+    page_size: int = 50,
+):
+    """笔记挂品后端分页接口：普通会员物理截断仅返回第 1 页（50 条），防 F12/AI 扒全量。"""
+    if not _cookie_ok(request):
+        raise HTTPException(status_code=401, detail="未登录")
+    is_ops = _is_ops_or_admin(request)
+    p = max(1, int(page or 1))
+    ps = max(10, min(100, int(page_size or 50)))
+    if not is_ops and p > 1:
+        return JSONResponse(
+            {"ok": False, "locked": True, "detail": "普通会员仅支持预览第 1 页，升级高阶版解锁全量"},
+            status_code=403,
+            headers={**_NO_STORE, "X-Channel-Board": "1"},
+        )
+    fp = os.path.join(_note_boards_root(), "latest", "hot_note_skus.json")
+    if not os.path.isfile(fp):
+        raise HTTPException(status_code=404, detail="hot_note_skus.json 未上传")
+    with open(fp, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    all_items = raw.get("items") or []
+    scenes_cnt: dict[str, int] = {}
+    for x in all_items:
+        k = (x.get("scene_l2") or "").strip() or "未分类"
+        scenes_cnt[k] = scenes_cnt.get(k, 0) + 1
+    q_low = (q or "").strip().lower()
+    sc_val = (scene or "").strip()
+    pr_val = (preset or "").strip()
+    filtered = []
+    for x in all_items:
+        if sc_val and ((x.get("scene_l2") or "").strip() or "未分类") != sc_val:
+            continue
+        if pr_val == "48h" and not x.get("has_48h"):
+            continue
+        if pr_val == "multi" and int(x.get("note_count") or 0) < 2:
+            continue
+        if pr_val == "liked50" and int(x.get("max_liked") or 0) < 50:
+            continue
+        if pr_val == "col20" and int(x.get("max_collected") or 0) < 20:
+            continue
+        if pr_val == "new_crawl" and x.get("title"):
+            continue
+        if q_low:
+            blob = " ".join(
+                str(x.get(k) or "") for k in ("goods_id", "title", "store_name", "top_note_title", "scene_l2")
+            ).lower()
+            if q_low not in blob:
+                continue
+        filtered.append(x)
+    if sort == "note_count":
+        filtered.sort(key=lambda x: (int(x.get("note_count") or 0), int(x.get("max_liked") or 0)), reverse=True)
+    elif sort == "max_liked":
+        filtered.sort(key=lambda x: int(x.get("max_liked") or 0), reverse=True)
+    elif sort == "max_collected":
+        filtered.sort(key=lambda x: int(x.get("max_collected") or 0), reverse=True)
+    elif sort == "sold":
+        filtered.sort(key=lambda x: int(x.get("sold") or 0), reverse=True)
+    total = len(filtered)
+    pages = max(1, (total + ps - 1) // ps)
+    if not is_ops:
+        p = 1
+    start = (p - 1) * ps
+    page_items = filtered[start : start + ps]
+    return JSONResponse(
+        {
+            "ok": True,
+            "is_ops_admin": is_ops,
+            "generated_at": raw.get("generated_at") or "",
+            "total": total,
+            "all_total": len(all_items),
+            "page": p,
+            "pages": pages,
+            "page_size": ps,
+            "scenes": sorted(scenes_cnt.items(), key=lambda kv: -kv[1]),
+            "items": page_items,
+        },
         headers={**_NO_STORE, "X-Channel-Board": "1"},
     )
 
