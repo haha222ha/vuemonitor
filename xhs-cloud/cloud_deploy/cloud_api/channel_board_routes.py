@@ -2546,7 +2546,15 @@ def channel_hot_skus_api(
             if q_low not in blob:
                 continue
         filtered.append(x)
-    if sort == "note_count":
+    if sort == "delta_1d":
+        filtered.sort(key=lambda x: float(x.get("delta_1d") if x.get("delta_1d") is not None else -1e9), reverse=True)
+    elif sort == "delta_7d":
+        filtered.sort(key=lambda x: float(x.get("delta_7d") if x.get("delta_7d") is not None else -1e9), reverse=True)
+    elif sort == "actual_gr":
+        filtered.sort(key=lambda x: float(x.get("actual_gr") if x.get("actual_gr") is not None else -1e9), reverse=True)
+    elif sort == "a_3d":
+        filtered.sort(key=lambda x: float(x.get("a_3d") if x.get("a_3d") is not None else -1e9), reverse=True)
+    elif sort == "note_count":
         filtered.sort(key=lambda x: (int(x.get("note_count") or 0), int(x.get("max_liked") or 0)), reverse=True)
     elif sort == "max_liked":
         filtered.sort(key=lambda x: int(x.get("max_liked") or 0), reverse=True)
