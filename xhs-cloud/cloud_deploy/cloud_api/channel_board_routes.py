@@ -321,10 +321,14 @@ def _safe_file(root: str, rel: str) -> str:
     rel = (rel or "").strip().lstrip("/").replace("\\", "/")
     if not rel or rel.endswith("/"):
         rel = "index.html"
-    target = os.path.normpath(os.path.join(root, rel))
-    if not target.startswith(os.path.normpath(root)):
-        raise HTTPException(status_code=400, detail="bad path")
-    return target
+    root_real = os.path.realpath(root)
+    target_real = os.path.realpath(os.path.join(root_real, rel))
+    try:
+        if os.path.commonpath([root_real, target_real]) != root_real:
+            raise HTTPException(status_code=400, detail="bad path")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="bad path") from exc
+    return target_real
 
 
 def _header_ascii(value: str, *, limit: int = 120) -> str:
@@ -2505,7 +2509,7 @@ def channel_board_logout_api():
     resp = JSONResponse({"ok": True}, headers=_NO_STORE)
     for cname in ("channel_board_auth", "xhs_member_session"):
         for p in ("/", "/channel"):
-            resp.delete_cookie(cname, path=p)
+            resp.delete_cookie(cname, path=p, httponly=True, secure=True, samesite="lax")
     return resp
 
 
@@ -2519,6 +2523,28 @@ def channel_ops_role_api(request: Request):
         {"ok": True, "is_ops_admin": _is_ops_or_admin(request)},
         headers={**_NO_STORE, "X-Channel-Board": "1"},
     )
+
+
+_HOT_SKUS_CACHE: dict[str, Any] = {"path": "", "mtime": 0.0, "raw": None, "scenes": []}
+
+
+def _load_hot_skus_cached(fp: str) -> tuple[dict, list]:
+    st = os.stat(fp)
+    if (
+        _HOT_SKUS_CACHE["path"] == fp
+        and _HOT_SKUS_CACHE["mtime"] == st.st_mtime
+        and _HOT_SKUS_CACHE["raw"] is not None
+    ):
+        return _HOT_SKUS_CACHE["raw"], _HOT_SKUS_CACHE["scenes"]
+    with open(fp, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    scenes_cnt: dict[str, int] = {}
+    for x in raw.get("items") or []:
+        k = (x.get("scene_l2") or "").strip() or "未分类"
+        scenes_cnt[k] = scenes_cnt.get(k, 0) + 1
+    scenes_sorted = sorted(scenes_cnt.items(), key=lambda kv: -kv[1])
+    _HOT_SKUS_CACHE.update({"path": fp, "mtime": st.st_mtime, "raw": raw, "scenes": scenes_sorted})
+    return raw, scenes_sorted
 
 
 @router.get("/api/v1/hot-skus")
@@ -2547,13 +2573,8 @@ def channel_hot_skus_api(
     fp = os.path.join(_note_boards_root(), "latest", "hot_note_skus.json")
     if not os.path.isfile(fp):
         raise HTTPException(status_code=404, detail="hot_note_skus.json 未上传")
-    with open(fp, "r", encoding="utf-8") as f:
-        raw = json.load(f)
+    raw, scenes_sorted = _load_hot_skus_cached(fp)
     all_items = raw.get("items") or []
-    scenes_cnt: dict[str, int] = {}
-    for x in all_items:
-        k = (x.get("scene_l2") or "").strip() or "未分类"
-        scenes_cnt[k] = scenes_cnt.get(k, 0) + 1
     q_low = (q or "").strip().lower()
     sc_val = (scene or "").strip()
     pr_val = (preset or "").strip()
@@ -2610,7 +2631,7 @@ def channel_hot_skus_api(
             "page": p,
             "pages": pages,
             "page_size": ps,
-            "scenes": sorted(scenes_cnt.items(), key=lambda kv: -kv[1]),
+            "scenes": scenes_sorted,
             "items": page_items,
         },
         headers={**_NO_STORE, "X-Channel-Board": "1"},

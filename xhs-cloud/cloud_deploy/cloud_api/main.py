@@ -576,7 +576,8 @@ def logout_member(
 
 
 @app.post("/api/v1/auth/activate")
-def activate_code(body: ActivateBody, user: dict = Depends(current_user)):
+def activate_code(request: Request, body: ActivateBody, user: dict = Depends(current_user)):
+    rate_limit_auth(_client_ip(request), bucket="member-activate")
     try:
         profile = db.renew_with_auth_code(user["id"], body.auth_code)
     except ValueError as e:
@@ -585,8 +586,9 @@ def activate_code(body: ActivateBody, user: dict = Depends(current_user)):
 
 
 @app.post("/api/v1/auth/renew-with-code")
-def renew_with_code(body: RenewWithCodeBody):
+def renew_with_code(request: Request, body: RenewWithCodeBody):
     """已注册用户：账号密码 + 新授权码续费（支持剩余天数叠加）。"""
+    rate_limit_auth(_client_ip(request), bucket="member-renew")
     try:
         profile = db.renew_with_credentials(body.username, body.password, body.auth_code)
     except ValueError as e:
