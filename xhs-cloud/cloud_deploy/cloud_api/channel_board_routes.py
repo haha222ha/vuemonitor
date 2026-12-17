@@ -2498,6 +2498,17 @@ def _is_ops_or_admin(request: Request) -> bool:
     return False
 
 
+@router.post("/channel/logout")
+@router.post("/logout")
+def channel_board_logout_api():
+    """同时清除运维 HttpOnly Cookie（channel_board_auth）与会员 Cookie（xhs_member_session）。"""
+    resp = JSONResponse({"ok": True}, headers=_NO_STORE)
+    for cname in ("channel_board_auth", "xhs_member_session"):
+        for p in ("/", "/channel"):
+            resp.delete_cookie(cname, path=p)
+    return resp
+
+
 @router.get("/api/ops-role")
 @router.get("/channel/api/ops-role")
 def channel_ops_role_api(request: Request):
