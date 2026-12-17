@@ -1999,6 +1999,27 @@ def _serve_note_board_file(request: Request, path: str = "", *, api_style: bool 
     # 双保险：数据路径不得回 HTML 壳
     if wants_data and str(target).lower().endswith((".html", ".htm")):
         raise HTTPException(status_code=404, detail="not a data file")
+    # 防逆向：普通会员请求笔记分片 shards/items_*.json 时，后端物理剥离 related_sku_ids / related_goods（带磁盘缓存）
+    base_name = os.path.basename(rel)
+    if base_name.startswith("items_") and base_name.endswith(".json") and not _is_ops_or_admin(request):
+        try:
+            cache_dir = os.path.join(os.path.dirname(target), ".public_nosku")
+            os.makedirs(cache_dir, exist_ok=True)
+            cached = os.path.join(cache_dir, base_name)
+            if (not os.path.isfile(cached)) or (os.path.getmtime(cached) < os.path.getmtime(target)):
+                with open(target, "r", encoding="utf-8") as rf:
+                    obj = json.load(rf)
+                for it in obj.get("items") or []:
+                    if isinstance(it, dict):
+                        it.pop("related_sku_ids", None)
+                        it.pop("related_goods", None)
+                tmp_c = cached + ".tmp"
+                with open(tmp_c, "w", encoding="utf-8") as wf:
+                    json.dump(obj, wf, ensure_ascii=False, separators=(",", ":"))
+                os.replace(tmp_c, cached)
+            target = cached
+        except Exception:
+            pass
     return FileResponse(
         target,
         media_type=_media_type(rel),
