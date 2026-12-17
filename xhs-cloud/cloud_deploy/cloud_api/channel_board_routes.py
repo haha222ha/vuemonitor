@@ -2461,14 +2461,27 @@ async def channel_watchlist_run_api(request: Request):
         )
 
 
+def _is_ops_or_admin(request: Request) -> bool:
+    """运维一门 Cookie 或会员表管理员角色（role=='admin' / username=='admin'）均为真。"""
+    if _ops_cookie_ok(request):
+        return True
+    member = _member_user_from_request(request)
+    if isinstance(member, dict):
+        role = str(member.get("role") or "").strip().lower()
+        uname = str(member.get("username") or "").strip().lower()
+        if role == "admin" or uname == "admin" or bool(member.get("is_admin")):
+            return True
+    return False
+
+
 @router.get("/api/ops-role")
 @router.get("/channel/api/ops-role")
 def channel_ops_role_api(request: Request):
-    """返回当前会话是否为运维管理员（仅运维一门 Cookie 为真；普通会员为假）。"""
+    """返回当前会话是否为运维/管理员（运维 Cookie 或 admin 会员账号为真；普通会员为假）。"""
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
     return JSONResponse(
-        {"ok": True, "is_ops_admin": bool(_ops_cookie_ok(request))},
+        {"ok": True, "is_ops_admin": _is_ops_or_admin(request)},
         headers={**_NO_STORE, "X-Channel-Board": "1"},
     )
 
@@ -2506,7 +2519,7 @@ def channel_ledger_goods_api(
     """云端底账分页：从静态 shards 出页（成熟 Ledger；禁止默认灌全量）。"""
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
-    is_ops_admin = bool(_ops_cookie_ok(request))
+    is_ops_admin = _is_ops_or_admin(request)
     try:
         from cloud_deploy.cloud_api.channel_board_ledger import query_goods_ledger
 
