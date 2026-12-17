@@ -152,7 +152,7 @@ def _pack_sellers_items(
     prices = sorted(float(it.get("price") or 0) for it in items if float(it.get("price") or 0) > 0)
     median_price = prices[len(prices) // 2] if prices else None
 
-    return {
+    payload = {
         "ok": True,
         "seed": {
             "q": query,
@@ -183,6 +183,12 @@ def _pack_sellers_items(
         "sellers": sellers[:40],
         "items": items,
     }
+    try:
+        from cloud_deploy.cloud_api.vertical_niche_insight import enrich_vertical_payload
+
+        return enrich_vertical_payload(payload)
+    except Exception:
+        return payload
 
 
 def _query_board_inventory(
@@ -663,7 +669,12 @@ def query_vertical_niche(
                 "candidates": (kw_pack.get("candidates") or [])[:40],
             }
         )
-        return out
+        try:
+            from cloud_deploy.cloud_api.vertical_niche_insight import enrich_vertical_payload
+
+            return enrich_vertical_payload(out)
+        except Exception:
+            return out
     finally:
         try:
             conn.close()
