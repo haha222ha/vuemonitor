@@ -1992,8 +1992,8 @@ def _serve_note_board_file(request: Request, path: str = "", *, api_style: bool 
     # 禁止把 *.json 误落到 index.html（nginx/旧 SPA 回退同源症状）
     if not rel or (rel.endswith("/") and not wants_data):
         rel = "index.html"
-    # 防逆向：禁止普通会员直接静态下载全量 hot_note_skus.json（必须走 /api/v1/hot-skus 后端物理截断分页）
-    if os.path.basename(rel).lower() == "hot_note_skus.json" and not _is_ops_or_admin(request):
+    # 防逆向：禁止非高阶会员直接静态下载全量 hot_note_skus.json（必须走 /api/v1/hot-skus 后端物理截断分页）
+    if os.path.basename(rel).lower() == "hot_note_skus.json" and not _has_pro_access(request):
         raise HTTPException(status_code=403, detail="需高阶版或管理员权限")
     if rel.endswith("/") and wants_data:
         raise HTTPException(status_code=404, detail="not found")
@@ -2005,7 +2005,7 @@ def _serve_note_board_file(request: Request, path: str = "", *, api_style: bool 
         raise HTTPException(status_code=404, detail="not a data file")
     # 防逆向：普通会员请求笔记分片 shards/items_*.json 时，后端物理剥离 related_sku_ids / related_goods（带磁盘缓存）
     base_name = os.path.basename(rel)
-    if base_name.startswith("items_") and base_name.endswith(".json") and not _is_ops_or_admin(request):
+    if base_name.startswith("items_") and base_name.endswith(".json") and not _has_pro_access(request):
         try:
             cache_dir = os.path.join(os.path.dirname(target), ".public_nosku")
             os.makedirs(cache_dir, exist_ok=True)
@@ -2502,6 +2502,21 @@ def _is_ops_or_admin(request: Request) -> bool:
     return False
 
 
+_PRO_PLAN_CODES = frozenset({"pro", "pro_monthly", "pro_yearly", "svip", "vip_pro"})
+
+
+def _has_pro_access(request: Request) -> bool:
+    """管理员/运维 或 在期高阶版会员（plan_code 属于 pro/svip）返回 True。"""
+    if _is_ops_or_admin(request):
+        return True
+    member = _member_user_from_request(request)
+    if isinstance(member, dict):
+        pc = str(member.get("plan_code") or "").strip().lower()
+        if pc in _PRO_PLAN_CODES:
+            return True
+    return False
+
+
 @router.post("/channel/logout")
 @router.post("/logout")
 def channel_board_logout_api():
@@ -2520,7 +2535,11 @@ def channel_ops_role_api(request: Request):
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
     return JSONResponse(
-        {"ok": True, "is_ops_admin": _is_ops_or_admin(request)},
+        {
+            "ok": True,
+            "is_ops_admin": _is_ops_or_admin(request),
+            "is_pro": _has_pro_access(request),
+        },
         headers={**_NO_STORE, "X-Channel-Board": "1"},
     )
 
@@ -2561,7 +2580,7 @@ def channel_hot_skus_api(
     """笔记挂品后端分页接口：普通会员物理截断仅返回第 1 页（50 条），防 F12/AI 扒全量。"""
     if not _cookie_ok(request):
         raise HTTPException(status_code=401, detail="未登录")
-    is_ops = _is_ops_or_admin(request)
+    is_ops = _has_pro_access(request)
     p = max(1, int(page or 1))
     ps = max(10, min(100, int(page_size or 50)))
     if not is_ops and p > 1:
