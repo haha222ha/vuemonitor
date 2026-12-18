@@ -2775,6 +2775,8 @@ def channel_hot_skus_api(
     scene: str = "",
     shop_sales: str = "",
     store_fans: str = "",
+    price_band: str = "",
+    shelf_days: str = "",
     preset: str = "",
     sort: str = "priority",
     page: int = 1,
@@ -2801,6 +2803,13 @@ def channel_hot_skus_api(
     sc_val = (scene or "").strip()
     ss_f = (shop_sales or "").strip()
     sf_f = (store_fans or "").strip()
+    pb_f = (price_band or "").strip()
+    sd_lim = int(shelf_days) if (shelf_days or "").strip().isdigit() else 0
+    sd_cutoff = (
+        (datetime.now(timezone.utc) - timedelta(days=sd_lim)).strftime("%Y-%m-%d")
+        if sd_lim > 0
+        else ""
+    )
     pr_val = (preset or "").strip()
     filtered = []
     for x in all_items:
@@ -2829,6 +2838,26 @@ def channel_hot_skus_api(
             if sf_f == "gte5000" and sf_v < 5000:
                 continue
             if sf_f == "gte10000" and sf_v < 10000:
+                continue
+        if pb_f:
+            p_v = float(x.get("price") or 0)
+            if pb_f == "gte19" and p_v < 19:
+                continue
+            if pb_f == "gte39" and p_v < 39:
+                continue
+            if pb_f == "gte99" and p_v < 99:
+                continue
+            if pb_f == "lt19" and not (0 < p_v < 19):
+                continue
+        if sd_cutoff:
+            st_v = str(x.get("shelf_time") or "").strip()[:10]
+            if not st_v or st_v < sd_cutoff:
+                continue
+        if pr_val == "delta_pos" and int(x.get("delta_1d") or 0) <= 0:
+            continue
+        if pr_val == "rookie_hot":
+            sf_r = int(x.get("store_fans") or 0)
+            if not (int(x.get("delta_1d") or 0) > 0 and 0 < sf_r < 2000):
                 continue
         if pr_val == "48h" and not x.get("has_48h"):
             continue
