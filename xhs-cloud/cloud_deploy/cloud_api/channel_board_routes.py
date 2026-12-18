@@ -2609,6 +2609,8 @@ def channel_hot_skus_api(
             continue
         if pr_val == "col20" and int(x.get("max_collected") or 0) < 20:
             continue
+        if pr_val == "high_er" and (int(x.get("max_view") or 0) < 100 or float(x.get("max_er") if x.get("max_er") is not None else -1) < 5.0):
+            continue
         if pr_val == "new_crawl" and x.get("title"):
             continue
         if q_low:
@@ -2632,6 +2634,10 @@ def channel_hot_skus_api(
         filtered.sort(key=lambda x: int(x.get("max_liked") or 0), reverse=True)
     elif sort == "max_collected":
         filtered.sort(key=lambda x: int(x.get("max_collected") or 0), reverse=True)
+    elif sort == "max_view":
+        filtered.sort(key=lambda x: int(x.get("max_view") or 0), reverse=True)
+    elif sort == "max_er":
+        filtered.sort(key=lambda x: float(x.get("max_er") if x.get("max_er") is not None else -1), reverse=True)
     elif sort == "sold":
         filtered.sort(key=lambda x: int(x.get("sold") or 0), reverse=True)
     total = len(filtered)
