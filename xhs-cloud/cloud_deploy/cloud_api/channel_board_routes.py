@@ -2517,6 +2517,207 @@ def _has_pro_access(request: Request) -> bool:
     return False
 
 
+_SHOP_WATCH_TABLE_READY = False
+MAX_MEMBER_SHOP_WATCH = 20
+
+
+def _ensure_shop_watch_tables():
+    global _SHOP_WATCH_TABLE_READY
+    if _SHOP_WATCH_TABLE_READY:
+        return
+    from cloud_deploy.cloud_api import database_pg as db
+    with db._conn() as c:
+        with c.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS member_shop_watchlist (
+                    user_id BIGINT NOT NULL,
+                    store_id VARCHAR(64) NOT NULL,
+                    store_name TEXT DEFAULT '',
+                    fans_count BIGINT DEFAULT 0,
+                    shop_sales BIGINT DEFAULT 0,
+                    goods_count INT DEFAULT 0,
+                    new_7d_count INT DEFAULT 0,
+                    last_crawled_at TIMESTAMPTZ,
+                    added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (user_id, store_id)
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS shop_goods_snapshot (
+                    store_id VARCHAR(64) NOT NULL,
+                    goods_id VARCHAR(64) NOT NULL,
+                    title TEXT DEFAULT '',
+                    price NUMERIC(12,2) DEFAULT 0,
+                    sold BIGINT DEFAULT 0,
+                    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (store_id, goods_id)
+                )
+            """)
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_sgs_store_first ON shop_goods_snapshot (store_id, first_seen_at DESC)")
+    _SHOP_WATCH_TABLE_READY = True
+
+
+def _resolve_watch_uid(request: Request) -> int:
+    member = _member_user_from_request(request)
+    if isinstance(member, dict) and int(member.get("id") or 0) > 0:
+        return int(member["id"])
+    if _ops_cookie_ok(request):
+        return 1
+    raise HTTPException(status_code=401, detail="请先登录会员账号")
+
+
+def _extract_store_ids(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        text = " ".join(str(x or "") for x in raw)
+    else:
+        text = str(raw or "")
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in re.findall(r"[0-9a-fA-F]{24}", text):
+        sid = m.lower()
+        if sid not in seen:
+            seen.add(sid)
+            out.append(sid)
+    return out
+
+
+@router.get("/api/v1/member/shop-watchlist")
+@router.get("/channel/api/v1/member/shop-watchlist")
+def member_shop_watchlist_list(request: Request):
+    """列出当前登录会员私有的监控店铺（严格按 user_id 隔离，上限 20 家）。"""
+    uid = _resolve_watch_uid(request)
+    _ensure_shop_watch_tables()
+    from cloud_deploy.cloud_api import database_pg as db
+    with db._conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                """
+                SELECT store_id, store_name, fans_count, shop_sales, goods_count, new_7d_count,
+                       last_crawled_at, added_at
+                FROM member_shop_watchlist
+                WHERE user_id = %s
+                ORDER BY added_at DESC
+                """,
+                (uid,),
+            )
+            rows = cur.fetchall() or []
+    items = [
+        {
+            "store_id": r[0],
+            "store_name": r[1] or "",
+            "fans_count": int(r[2] or 0),
+            "shop_sales": int(r[3] or 0),
+            "goods_count": int(r[4] or 0),
+            "new_7d_count": int(r[5] or 0),
+            "last_crawled_at": r[6].isoformat() if r[6] else "",
+            "added_at": r[7].isoformat() if r[7] else "",
+        }
+        for r in rows
+    ]
+    return JSONResponse(
+        {"ok": True, "cap": MAX_MEMBER_SHOP_WATCH, "used": len(items), "items": items},
+        headers=_NO_STORE,
+    )
+
+
+@router.post("/api/v1/member/shop-watchlist")
+@router.post("/channel/api/v1/member/shop-watchlist")
+async def member_shop_watchlist_add(request: Request):
+    """添加监控店铺（支持店铺 ID / 链接，多用户隔离，每用户上限 20 家）。"""
+    uid = _resolve_watch_uid(request)
+    _ensure_shop_watch_tables()
+    body = await request.json()
+    sids = _extract_store_ids(body.get("store_ids") or body.get("store_id") or body.get("text") or "")
+    sname = str(body.get("store_name") or "").strip()[:120]
+    if not sids:
+        raise HTTPException(status_code=400, detail="请输入有效的小红书店铺 ID 或店铺链接")
+    from cloud_deploy.cloud_api import database_pg as db
+    with db._conn() as c:
+        with c.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM member_shop_watchlist WHERE user_id = %s", (uid,))
+            used = int((cur.fetchone() or [0])[0])
+            added = 0
+            for sid in sids:
+                cur.execute(
+                    "SELECT 1 FROM member_shop_watchlist WHERE user_id = %s AND store_id = %s",
+                    (uid, sid),
+                )
+                if cur.fetchone():
+                    if sname:
+                        cur.execute(
+                            "UPDATE member_shop_watchlist SET store_name = %s WHERE user_id = %s AND store_id = %s AND COALESCE(store_name,'')=''",
+                            (sname, uid, sid),
+                        )
+                    continue
+                if used + added >= MAX_MEMBER_SHOP_WATCH:
+                    break
+                cur.execute(
+                    """
+                    INSERT INTO member_shop_watchlist (user_id, store_id, store_name)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (user_id, store_id) DO NOTHING
+                    """,
+                    (uid, sid, sname if len(sids) == 1 else ""),
+                )
+                added += 1
+    if added == 0 and used >= MAX_MEMBER_SHOP_WATCH:
+        raise HTTPException(status_code=400, detail=f"已达监控店铺上限（最多 {MAX_MEMBER_SHOP_WATCH} 家），请先移出部分店铺")
+    return JSONResponse({"ok": True, "added": added, "used": used + added, "cap": MAX_MEMBER_SHOP_WATCH}, headers=_NO_STORE)
+
+
+@router.delete("/api/v1/member/shop-watchlist/{store_id}")
+@router.delete("/channel/api/v1/member/shop-watchlist/{store_id}")
+def member_shop_watchlist_delete(request: Request, store_id: str):
+    """移出监控店铺。"""
+    uid = _resolve_watch_uid(request)
+    _ensure_shop_watch_tables()
+    sid = str(store_id or "").strip().lower()
+    from cloud_deploy.cloud_api import database_pg as db
+    with db._conn() as c:
+        with c.cursor() as cur:
+            cur.execute("DELETE FROM member_shop_watchlist WHERE user_id = %s AND store_id = %s", (uid, sid))
+    return JSONResponse({"ok": True, "store_id": sid}, headers=_NO_STORE)
+
+
+@router.get("/api/v1/member/shop-watchlist/{store_id}/goods")
+@router.get("/channel/api/v1/member/shop-watchlist/{store_id}/goods")
+def member_shop_watchlist_goods(request: Request, store_id: str):
+    """查看指定监控店铺的商品快照与近期上新列表。"""
+    uid = _resolve_watch_uid(request)
+    _ensure_shop_watch_tables()
+    sid = str(store_id or "").strip().lower()
+    from cloud_deploy.cloud_api import database_pg as db
+    with db._conn() as c:
+        with c.cursor() as cur:
+            cur.execute("SELECT 1 FROM member_shop_watchlist WHERE user_id = %s AND store_id = %s", (uid, sid))
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="该店铺不在你的监控列表中")
+            cur.execute(
+                """
+                SELECT goods_id, title, price, sold, first_seen_at, last_seen_at
+                FROM shop_goods_snapshot
+                WHERE store_id = %s
+                ORDER BY first_seen_at DESC, sold DESC
+                LIMIT 200
+                """,
+                (sid,),
+            )
+            rows = cur.fetchall() or []
+    items = [
+        {
+            "goods_id": r[0],
+            "title": r[1] or "",
+            "price": float(r[2] or 0),
+            "sold": int(r[3] or 0),
+            "first_seen_at": r[4].isoformat() if r[4] else "",
+            "last_seen_at": r[5].isoformat() if r[5] else "",
+        }
+        for r in rows
+    ]
+    return JSONResponse({"ok": True, "store_id": sid, "items": items}, headers=_NO_STORE)
+
+
 @router.post("/channel/logout")
 @router.post("/logout")
 def channel_board_logout_api():
