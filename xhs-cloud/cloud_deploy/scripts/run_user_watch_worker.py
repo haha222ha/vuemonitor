@@ -318,11 +318,168 @@ def _process_batch(batch: dict, db, web_bf_store) -> dict:
     return {"ok": True, "batch_id": bid, "ok_n": ok_n, "fail_n": fail_n, "snaps": len(snaps)}
 
 
+def _parse_cn_num_shop(v) -> int:
+    if v is None:
+        return 0
+    if isinstance(v, (int, float)):
+        return int(v) if v > 0 else 0
+    s = str(v).strip().replace(",", "").replace("+", "").replace(" ", "")
+    if not s:
+        return 0
+    try:
+        if s.endswith(("万", "w", "W")):
+            return int(float(s[:-1]) * 10000)
+        return int(float(s))
+    except Exception:
+        return 0
+
+
+def _fetch_vendor_web_snapshot(store_id: str) -> dict:
+    """轻量 HTTP 拉取小红书 Web 店铺页，提取店名/店粉/店销与商品列表（仅服务用户私有监控店铺）。"""
+    import re
+    import urllib.request
+
+    url = f"https://www.xiaohongshu.com/vendor/{store_id}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "zh-CN,zh;q=0.9",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        html = r.read().decode("utf-8", errors="ignore")
+    out = {"store_name": "", "fans_count": 0, "shop_sales": 0, "goods": []}
+    m_state = re.search(r"window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*</script>", html, re.S)
+    if m_state:
+        raw_js = m_state.group(1).replace(":undefined", ":null")
+        try:
+            st = json.loads(raw_js)
+        except Exception:
+            st = {}
+        # 递归轻量提取店名/粉丝/店销及商品项
+        def _walk(obj):
+            if isinstance(obj, dict):
+                if not out["store_name"] and obj.get("sellerName"):
+                    out["store_name"] = str(obj.get("sellerName")).strip()
+                if not out["store_name"] and obj.get("shopName"):
+                    out["store_name"] = str(obj.get("shopName")).strip()
+                if not out["fans_count"] and obj.get("fansCount") is not None:
+                    out["fans_count"] = _parse_cn_num_shop(obj.get("fansCount"))
+                if not out["shop_sales"] and obj.get("soldQuantity") is not None:
+                    out["shop_sales"] = _parse_cn_num_shop(obj.get("soldQuantity"))
+                gid = str(obj.get("itemId") or obj.get("goodsId") or obj.get("goods_id") or "").strip()
+                title = str(obj.get("title") or obj.get("name") or obj.get("itemName") or "").strip()
+                if len(gid) == 24 and title:
+                    price = _parse_cn_num_shop(obj.get("price") or obj.get("dealPrice") or 0)
+                    if price > 10000:
+                        price = round(price / 100.0, 2)
+                    sold = _parse_cn_num_shop(obj.get("soldCount") or obj.get("sales") or obj.get("sold") or 0)
+                    out["goods"].append({"goods_id": gid, "title": title[:120], "price": price, "sold": sold})
+                for v in obj.values():
+                    if isinstance(v, (dict, list)):
+                        _walk(v)
+            elif isinstance(obj, list):
+                for v in obj:
+                    if isinstance(v, (dict, list)):
+                        _walk(v)
+        _walk(st)
+    # 去重 goods
+    uniq_g = {}
+    for g in out["goods"]:
+        uniq_g[g["goods_id"]] = g
+    out["goods"] = list(uniq_g.values())
+    return out
+
+
+def _maybe_daily_shop_watch_scan() -> None:
+    """每日轻量巡检会员私有监控店铺（member_shop_watchlist），每轮最多 5 家，并发<=2，不碰高阶功能。"""
+    try:
+        from cloud_deploy.cloud_api import database_pg as db
+        with db._conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT DISTINCT store_id
+                    FROM member_shop_watchlist
+                    WHERE last_crawled_at IS NULL OR last_crawled_at < NOW() - INTERVAL '20 hours'
+                    LIMIT 5
+                    """
+                )
+                sids = [str(r[0]).strip() for r in (cur.fetchall() or []) if r and r[0]]
+    except Exception:
+        return
+    if not sids:
+        return
+    for sid in sids:
+        if _STOP:
+            break
+        try:
+            snap = _fetch_vendor_web_snapshot(sid)
+            goods = snap.get("goods") or []
+            from cloud_deploy.cloud_api import database_pg as db
+            with db._conn() as c:
+                with c.cursor() as cur:
+                    for g in goods:
+                        cur.execute(
+                            """
+                            INSERT INTO shop_goods_snapshot (store_id, goods_id, title, price, sold, first_seen_at, last_seen_at)
+                            VALUES (%s, %s, %s, %s, %s, NOW(), NOW())
+                            ON CONFLICT (store_id, goods_id) DO UPDATE
+                            SET title = COALESCE(NULLIF(EXCLUDED.title, ''), shop_goods_snapshot.title),
+                                price = CASE WHEN EXCLUDED.price > 0 THEN EXCLUDED.price ELSE shop_goods_snapshot.price END,
+                                sold = GREATEST(shop_goods_snapshot.sold, EXCLUDED.sold),
+                                last_seen_at = NOW()
+                            """,
+                            (sid, g["goods_id"], g["title"], g["price"], g["sold"]),
+                        )
+                    cur.execute(
+                        """
+                        SELECT COUNT(*),
+                               COUNT(*) FILTER (WHERE first_seen_at >= NOW() - INTERVAL '7 days')
+                        FROM shop_goods_snapshot
+                        WHERE store_id = %s
+                        """,
+                        (sid,),
+                    )
+                    g_cnt, new_7d = cur.fetchone() or (0, 0)
+                    cur.execute(
+                        """
+                        UPDATE member_shop_watchlist
+                        SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                            fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                            shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                            goods_count = %s,
+                            new_7d_count = %s,
+                            last_crawled_at = NOW()
+                        WHERE store_id = %s
+                        """,
+                        (
+                            snap.get("store_name") or "",
+                            int(snap.get("fans_count") or 0),
+                            int(snap.get("fans_count") or 0),
+                            int(snap.get("shop_sales") or 0),
+                            int(snap.get("shop_sales") or 0),
+                            int(g_cnt or 0),
+                            int(new_7d or 0),
+                            sid,
+                        ),
+                    )
+            print(f"[user-watch] 监控店铺巡检完成 store={sid} goods={len(goods)} new_7d={new_7d}", flush=True)
+        except Exception as e:
+            print(f"[user-watch] 监控店铺巡检失败 store={sid} err={e}", flush=True)
+        time.sleep(2)
+
+
 def run_once() -> bool:
     from cloud_deploy.cloud_api import database as db
     from cloud_deploy.cloud_api import web_bf_store
 
     _maybe_daily_enqueue(db, web_bf_store)
+    _maybe_daily_shop_watch_scan()
     claimed = web_bf_store.claim_batch(
         worker_id=WORKER_ID,
         prefer_modes=["user_watch"],
