@@ -2773,6 +2773,8 @@ def channel_hot_skus_api(
     request: Request,
     q: str = "",
     scene: str = "",
+    shop_sales: str = "",
+    store_fans: str = "",
     preset: str = "",
     sort: str = "priority",
     page: int = 1,
@@ -2797,11 +2799,37 @@ def channel_hot_skus_api(
     all_items = raw.get("items") or []
     q_low = (q or "").strip().lower()
     sc_val = (scene or "").strip()
+    ss_f = (shop_sales or "").strip()
+    sf_f = (store_fans or "").strip()
     pr_val = (preset or "").strip()
     filtered = []
     for x in all_items:
         if sc_val and ((x.get("scene_l2") or "").strip() or "未分类") != sc_val:
             continue
+        if ss_f:
+            ss_v = int(x.get("shop_sales") or 0)
+            if ss_f == "lt500" and not (0 < ss_v < 500):
+                continue
+            if ss_f == "lt2000" and not (0 < ss_v < 2000):
+                continue
+            if ss_f == "gte1000" and ss_v < 1000:
+                continue
+            if ss_f == "gte5000" and ss_v < 5000:
+                continue
+            if ss_f == "gte10000" and ss_v < 10000:
+                continue
+        if sf_f:
+            sf_v = int(x.get("store_fans") or 0)
+            if sf_f == "lt500" and not (0 < sf_v < 500):
+                continue
+            if sf_f == "lt2000" and not (0 < sf_v < 2000):
+                continue
+            if sf_f == "gte1000" and sf_v < 1000:
+                continue
+            if sf_f == "gte5000" and sf_v < 5000:
+                continue
+            if sf_f == "gte10000" and sf_v < 10000:
+                continue
         if pr_val == "48h" and not x.get("has_48h"):
             continue
         if pr_val == "multi" and int(x.get("note_count") or 0) < 2:
@@ -2843,6 +2871,10 @@ def channel_hot_skus_api(
         filtered.sort(key=lambda x: int(x.get("sold") or 0), reverse=True)
     elif sort == "shelf_time":
         filtered.sort(key=lambda x: str(x.get("shelf_time") or ""), reverse=True)
+    elif sort == "shop_sales":
+        filtered.sort(key=lambda x: int(x.get("shop_sales") or 0), reverse=True)
+    elif sort == "store_fans":
+        filtered.sort(key=lambda x: int(x.get("store_fans") or 0), reverse=True)
     total = len(filtered)
     pages = max(1, (total + ps - 1) // ps)
     if not is_ops:
