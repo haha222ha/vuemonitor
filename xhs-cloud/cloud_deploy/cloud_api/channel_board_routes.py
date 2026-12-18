@@ -2841,6 +2841,8 @@ def channel_hot_skus_api(
         filtered.sort(key=lambda x: float(x.get("max_er") if x.get("max_er") is not None else -1), reverse=True)
     elif sort == "sold":
         filtered.sort(key=lambda x: int(x.get("sold") or 0), reverse=True)
+    elif sort == "shelf_time":
+        filtered.sort(key=lambda x: str(x.get("shelf_time") or ""), reverse=True)
     total = len(filtered)
     pages = max(1, (total + ps - 1) // ps)
     if not is_ops:
