@@ -1,35 +1,6 @@
 【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库主库写、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
 
-【今日必做·2026-12-20·Mac 爆发店店铺串行 + Web详情第二轨】
-主电脑 Windows 已把库内今日增量 Top **200** 店写入备份库 `web_shop_queue`（source=`store_surge_1d`）。**必须在 Mac 执行**店铺列表串行；Windows 热库机已跳过该 source，不与 Mac 抢店。
-前置：须含店铺串行依赖（`xhs_pg_adapter.py`、`xhs_pg_config.py`、`xhs_daemon_scheduler.py`、`xhs_web_hybrid_shop_collector.py`、`xhs_web_shop_write.py`）。旧 surge1220 全量包缺这几份 → **重下** `worker-pack-full.zip?v=surge1221` 或 git pull 主仓。
-S0) `local_sync.env` 保留 Sync-Key。另加 **备份库 PG**（`web_shop_queue` 在 `xhs_monitor_archive`，库在主电脑 Windows，Mac 用局域网 host，禁止 127.0.0.1）：
-   XHS_DB_BACKEND=postgres
-   XHS_PG_HOST=<主电脑局域网IP>
-   XHS_PG_PORT=5432
-   XHS_PG_USER=<向主电脑索要>
-   XHS_PG_PASSWORD=<向主电脑索要，勿进git>
-   XHS_PG_DATABASE=xhs_monitor
-   XHS_CUSTOM_PG_DATABASE=xhs_monitor_archive
-   验收：python3 -c "from xhs_pg_adapter import connect_custom_pg; c=connect_custom_pg(); print('archive_ok')"
-   python3 -c "from xhs_web_shop_queue import queue_stats; print(queue_stats())"
-S0b) 主电脑须在 PostgreSQL `pg_hba.conf` 放行 Mac 局域网 IP；`listen_addresses` 含 `*` 或内网；防火墙开 5432。
-S1) 终端 A · 店铺串行（一轮只采 1 店，只吃 store_surge_1d）：
-   export XHS_PROXY_MODE=leaf XHS_LEAF_POOL_SIZE=1
-   export XHS_WEB_SHOP_HANG_CONCURRENCY=1
-   export XHS_WEB_SHOP_ONLY_PREFER_SOURCES=1
-   export XHS_WEB_SHOP_PREFER_SOURCES=store_surge_1d
-   cd <仓库根目录>
-   python3 -u tools/web_bf_mac_shop_list_round.py --loop --sleep 45
-S2) 终端 B · 商品 Web 详情（已有 LaunchAgent 可不动；未挂则开）：
-   export XHS_WEB_BF_PREFER_MODES=board_refresh,p05_shop_probe,hot_note_priority
-   python3 -u tools/web_bf_claim_worker.py --loop --sleep 30
-   店列表采完后脚本会自动把店内 SKU 投云 `board_refresh` 小批，由本终端 claim 采详情 zip 回传。
-S3) **禁止**在 Mac 再跑 `enqueue_store_surge_web_daily.py`（主电脑已入队）。**禁止**在 Windows 热库机冒充 Mac claim/跑店铺串行。
-S4) 验收（Agent 自己跑并回报）：
-   python3 -c "from xhs_web_shop_queue import queue_stats; print(queue_stats())"
-   → `pending` 中 store_surge 应在减少、`done` 增加；云队列可见 note 含 `store_surge_shop_done` 的 board_refresh 批。
-S5) 回报：hostname、worker_id、shop_queue stats 摘要、claim_worker 是否在跑、是否已采到至少 1 店并成功投详情批。勿写 Sync-Key。
+【Mac 用户注意】禁止读本段旧任务。Mac 只复制落地页「Mac 全自动提示词」（零 PG），勿要数据库、勿跑店铺串行。
 
 【兜底·杀进程丢 ID 续采】若刚被 --install-hang 杀掉旧进程、或大批卡在「已领取无载荷」：
 R0) 立刻停掉旧挂机（LaunchAgent/launchctl/正在跑的 claim_worker --loop），禁止再对旧批打 web-bf-heartbeat。
