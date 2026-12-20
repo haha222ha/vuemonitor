@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI 产品孵化与 SaaS 立项引擎</title>
+  <style>
+    :root {
+      --bg: #0f1419; --panel: #1a2332; --line: #2d3a4d; --ink: #e8eef5; --muted: #8b9cb3;
+      --accent: #5b9fd4; --ok: #3ecf8e; --warn: #f0b429; --radius: 12px;
+      --font: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--ink); min-height: 100vh; }
+  .top { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+  .sub { margin: 4px 0 0; font-size: 0.82rem; color: var(--muted); }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 9px 14px; background: var(--accent); color: #0b1220; font-weight: 650; }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--ink); }
+  button.ok { background: var(--ok); color: #052014; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .layout { display: grid; grid-template-columns: minmax(280px, 38%) 1fr; gap: 0; min-height: calc(100vh - 72px); }
+  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+  .side { border-right: 1px solid var(--line); overflow: auto; max-height: calc(100vh - 72px); }
+  .main { padding: 16px 20px 32px; overflow: auto; }
+  .tabs { display: flex; gap: 6px; padding: 12px; border-bottom: 1px solid var(--line); }
+  .tab { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 0.82rem; }
+  .tab.on { background: rgba(91,159,212,.2); color: var(--ink); border-color: var(--accent); }
+  .list { list-style: none; margin: 0; padding: 8px; }
+  .item { padding: 10px 12px; border-radius: var(--radius); border: 1px solid transparent; cursor: pointer; margin-bottom: 6px; }
+  .item:hover { background: rgba(255,255,255,.04); }
+  .item.on { border-color: var(--accent); background: rgba(91,159,212,.08); }
+  .item .t { font-size: 0.88rem; font-weight: 600; line-height: 1.35; }
+  .item .m { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+  .grade { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; margin-right: 6px; }
+  .grade.S { background: #ffe08a; color: #3d2f00; }
+  .grade.A { background: #b8f5d4; color: #0a3d24; }
+  .grade.B { background: #c5d8f0; color: #1a3550; }
+  .grade.C { background: #555; color: #ddd; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 10px; font-size: 1rem; }
+  .radar-wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+  canvas { background: rgba(0,0,0,.2); border-radius: var(--radius); }
+  .dims { flex: 1; min-width: 220px; font-size: 0.85rem; }
+  .dims div { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  pre.pack { white-space: pre-wrap; word-break: break-word; font-size: 0.78rem; max-height: 280px; overflow: auto; background: #0b1018; padding: 12px; border-radius: 8px; border: 1px solid var(--line); }
+  .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 0.85rem; }
+  .msg.err { background: rgba(220,80,70,.15); color: #ffb4ae; }
+  .msg.ok { background: rgba(62,207,142,.12); color: #9ff0c8; }
+  .gate { max-width: 420px; margin: 80px auto; text-align: center; padding: 24px; }
+  </style>
+</head>
+<body>
+  <div id="gate" class="gate card hidden">
+    <h1>403</h1>
+    <p class="sub">仅 admin / ops 可访问 AI 孵化台</p>
+    <a href="/channel/hub/" style="color:var(--accent)">返回作战台</a>
+  </div>
+  <div id="app" class="hidden">
+    <header class="top">
+      <div>
+        <h1>🛠️ AI 产品孵化与 SaaS 立项引擎</h1>
+        <p class="sub">L1 热库候选漏斗 · L2 六维立项评估 · 一键 Agent 开发任务包</p>
+      </div>
+      <div class="acts">
+        <button id="btnEval" type="button">🤖 立即 AI 评估</button>
+        <button id="btnApprove" type="button" class="ok">✅ 批准立项</button>
+        <button id="btnCopy" type="button" class="ghost">📋 复制 Agent 任务包</button>
+        <button id="btnRefresh" type="button" class="ghost">刷新</button>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="side">
+        <div class="tabs">
+          <button type="button" class="tab on" data-tab="l1">L1 候选</button>
+          <button type="button" class="tab" data-tab="s">S/A 已评估</button>
+        </div>
+        <ul id="listL1" class="list"></ul>
+        <ul id="listS" class="list hidden"></ul>
+      </aside>
+      <main class="main">
+        <div id="msg"></div>
+        <div id="emptyHint" class="card"><p class="sub">左侧选择候选商品查看六维雷达与立项分析</p></div>
+        <div id="detail" class="hidden">
+          <div class="card">
+            <h2 id="dTitle">—</h2>
+            <p class="sub" id="dMeta"></p>
+          </div>
+          <div class="card">
+            <h2>六维评分</h2>
+            <div class="radar-wrap">
+              <canvas id="radar" width="260" height="260"></canvas>
+              <div class="dims" id="dims"></div>
+            </div>
+          </div>
+          <div class="card">
+            <h2>形态诊断 · 终极杠杆设计</h2>
+            <p id="dLevel"></p>
+            <p id="dTarget"></p>
+            <p id="dUltimate" class="sub"></p>
+          </div>
+          <div class="card">
+            <h2>Agent 开发任务包预览</h2>
+            <pre class="pack" id="dPack">（评估后生成）</pre>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+<script>
+(function () {
+  var state = { tab: "l1", candidates: [], sTier: [], sel: null, mock: false };
+  var gate = document.getElementById("gate");
+  var app = document.getElementById("app");
+  var msgEl = document.getElementById("msg");
+
+  function showMsg(text, ok) {
+    msgEl.className = "msg " + (ok ? "ok" : "err");
+    msgEl.textContent = text;
+    if (ok) setTimeout(function () { msgEl.textContent = ""; msgEl.className = ""; }, 3500);
+  }
+
+  function api(path, opts) {
+    opts = opts || {};
+    opts.credentials = "same-origin";
+    opts.headers = opts.headers || {};
+    if (opts.body && typeof opts.body === "object") {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(opts.body);
+    }
+    return fetch(path, opts).then(function (r) {
+      if (r.status === 403) throw new Error("403");
+      return r.json().then(function (j) { return { status: r.status, json: j }; });
+    });
+  }
+
+  function fmtItem(it) {
+    var ev = it.eval || {};
+    var g = ev.grade ? '<span class="grade ' + ev.grade + '">' + ev.grade + "</span>" : "";
+    return (
+      g +
+      '<div class="t">' +
+      (it.title || it.goods_id) +
+      '</div><div class="m">GMV30 ¥' +
+      (it.est_30d_gmv != null ? it.est_30d_gmv : "—") +
+      " · 付费天 " +
+      (it.sustained_pay_days || 0) +
+      " · 工具分 " +
+      (it.tool_potential_score || 0) +
+      "</div>"
+    );
+  }
+
+  function renderList() {
+    var ul = state.tab === "l1" ? document.getElementById("listL1") : document.getElementById("listS");
+    document.getElementById("listL1").classList.toggle("hidden", state.tab !== "l1");
+    document.getElementById("listS").classList.toggle("hidden", state.tab !== "s");
+    document.querySelectorAll(".tab").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-tab") === state.tab);
+    });
+    var rows = state.tab === "l1" ? state.candidates : state.sTier;
+    ul.innerHTML = "";
+    rows.forEach(function (it) {
+      var li = document.createElement("li");
+      li.className = "item" + (state.sel && state.sel.goods_id === it.goods_id ? " on" : "");
+      li.innerHTML = fmtItem(it);
+      li.onclick = function () {
+        selectItem(it);
+      };
+      ul.appendChild(li);
+    });
+  }
+
+  function selectItem(it) {
+    state.sel = it;
+    renderList();
+    document.getElementById("emptyHint").classList.add("hidden");
+    document.getElementById("detail").classList.remove("hidden");
+    document.getElementById("dTitle").textContent = it.title || it.goods_id;
+    document.getElementById("dMeta").textContent =
+      "ID " +
+      it.goods_id +
+      " · ¥" +
+      (it.deal_price || "—") +
+      " · 30d增量 " +
+      (it.sum_delta_30d || 0);
+    var ev = (it.eval && it.eval.eval_json) || (it.eval_json) || (it.eval && it.eval);
+    if (typeof ev === "string") try { ev = JSON.parse(ev); } catch (e) { ev = null; }
+    var dims = (ev && ev.dimensions) || (it.eval && it.eval.eval_json && it.eval.eval_json.dimensions);
+    if (typeof dims === "undefined" && it.eval_json && it.eval_json.dimensions) dims = it.eval_json.dimensions;
+    drawRadar(dims || {});
+    renderDims(dims || {}, it.eval || it);
+    var level = (it.eval && it.eval.current_level) || (ev && ev.current_level) || "—";
+    var target = (it.eval && it.eval.target_form) || (ev && ev.target_form) || "—";
+    var ult = (ev && ev.ultimate_design) || "";
+    document.getElementById("dLevel").textContent = "现状层级：" + level + " · 评级 " + ((it.eval && it.eval.grade) || ev && ev.grade || "—");
+    document.getElementById("dTarget").textContent = target;
+    document.getElementById("dUltimate").textContent = ult;
+    document.getElementById("dPack").textContent =
+      (it.eval && it.eval.agent_prompt) || "评估后生成任务包";
+  }
+
+  var DIM_LABELS = [
+    ["pay_willingness", "付费意愿", 20],
+    ["tool_feasibility", "工具化", 25],
+    ["agent_dev_difficulty", "Agent难度", 20],
+    ["xhs_note_reuse", "爆文复用", 15],
+    ["moat_repurchase", "蓝海复购", 20],
+  ];
+
+  function drawRadar(dims) {
+    var c = document.getElementById("radar");
+    var ctx = c.getContext("2d");
+    var w = c.width, h = c.height, cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.36;
+    ctx.clearRect(0, 0, w, h);
+    var n = DIM_LABELS.length;
+    for (var ring = 1; ring <= 4; ring++) {
+      ctx.strokeStyle = "#2d3a4d";
+      ctx.beginPath();
+      for (var i = 0; i < n; i++) {
+        var ang = (Math.PI * 2 * i) / n - Math.PI / 2;
+        var rr = (r * ring) / 4;
+        var x = cx + Math.cos(ang) * rr;
+        var y = cy + Math.sin(ang) * rr;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.fillStyle = "rgba(91,159,212,.35)";
+    ctx.strokeStyle = "#5b9fd4";
+    ctx.beginPath();
+    for (var j = 0; j < n; j++) {
+      var ang2 = (Math.PI * 2 * j) / n - Math.PI / 2;
+      var key = DIM_LABELS[j][0];
+      var max = DIM_LABELS[j][2];
+      var val = Number(dims[key] || 0);
+      var ratio = Math.min(1, val / max);
+      var x2 = cx + Math.cos(ang2) * r * ratio;
+      var y2 = cy + Math.sin(ang2) * r * ratio;
+      if (j === 0) ctx.moveTo(x2, y2);
+      else ctx.lineTo(x2, y2);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function renderDims(dims, evRow) {
+    var el = document.getElementById("dims");
+    el.innerHTML = "";
+    DIM_LABELS.forEach(function (d) {
+      var div = document.createElement("div");
+      div.innerHTML = "<span>" + d[1] + "</span><span>" + (dims[d[0]] || 0) + " / " + d[2] + "</span>";
+      el.appendChild(div);
+    });
+    if (evRow.total_score != null) {
+      var t = document.createElement("div");
+      t.innerHTML = "<strong>总分</strong><strong>" + evRow.total_score + "</strong>";
+      el.appendChild(t);
+    }
+  }
+
+  function loadCandidates() {
+    var q = state.mock ? "?mock=1" : "";
+    return api("/api/v1/admin/ai-saas/candidates" + q).then(function (res) {
+      if (!res.json.ok) throw new Error(res.json.error || "加载失败");
+      state.candidates = res.json.candidates || [];
+      state.sTier = res.json.s_tier || [];
+      state.mock = !!res.json.mock;
+      renderList();
+      if (state.sel) {
+        var gid = state.sel.goods_id;
+        var found = state.candidates.find(function (x) { return x.goods_id === gid; });
+        if (found) selectItem(found);
+      }
+    });
+  }
+
+  function boot() {
+    api("/api/v1/admin/ai-saas/role-check")
+      .then(function (res) {
+        if (!res.json.is_ai_saas_admin) {
+          gate.classList.remove("hidden");
+          return;
+        }
+        app.classList.remove("hidden");
+        return loadCandidates();
+      })
+      .catch(function (e) {
+        if (String(e.message) === "403") gate.classList.remove("hidden");
+        else showMsg(e.message || "初始化失败", false);
+      });
+  }
+
+  document.getElementById("btnRefresh").onclick = function () {
+    loadCandidates().then(function () { showMsg("已刷新", true); }).catch(function (e) { showMsg(e.message, false); });
+  };
+  document.getElementById("btnEval").onclick = function () {
+    if (!state.sel) return showMsg("请先选择商品", false);
+    document.getElementById("btnEval").disabled = true;
+    api("/api/v1/admin/ai-saas/evaluate", {
+      method: "POST",
+      body: { goods_id: state.sel.goods_id, mock: state.mock },
+    })
+      .then(function (res) {
+        if (!res.json.ok) throw new Error(res.json.detail || res.json.error || "评估失败");
+        showMsg("评估完成" + (res.json.mock ? "（mock）" : ""), true);
+        return loadCandidates();
+      })
+      .catch(function (e) { showMsg(e.message, false); })
+      .finally(function () { document.getElementById("btnEval").disabled = false; });
+  };
+  document.getElementById("btnApprove").onclick = function () {
+    if (!state.sel) return showMsg("请先选择商品", false);
+    api("/api/v1/admin/ai-saas/approve", {
+      method: "POST",
+      body: { goods_id: state.sel.goods_id, status: "approved" },
+    })
+      .then(function (res) {
+        if (!res.json.ok) throw new Error("批准失败");
+        showMsg("已批准立项", true);
+        return loadCandidates();
+      })
+      .catch(function (e) { showMsg(e.message, false); });
+  };
+  document.getElementById("btnCopy").onclick = function () {
+    if (!state.sel) return showMsg("请先选择商品", false);
+    api("/api/v1/admin/ai-saas/export-pack", {
+      method: "POST",
+      body: { goods_id: state.sel.goods_id },
+    })
+      .then(function (res) {
+        if (!res.json.ok) throw new Error(res.json.detail || res.json.error || "导出失败");
+        var t = res.json.pack || "";
+        if (navigator.clipboard) return navigator.clipboard.writeText(t).then(function () { showMsg("已复制到剪贴板", true); });
+        showMsg("请手动复制下方任务包", true);
+        document.getElementById("dPack").textContent = t;
+      })
+      .catch(function (e) { showMsg(e.message, false); });
+  };
+  document.querySelectorAll(".tab").forEach(function (b) {
+    b.onclick = function () {
+      state.tab = b.getAttribute("data-tab");
+      renderList();
+    };
+  });
+  boot();
+})();
+</script>
+</body>
+</html>

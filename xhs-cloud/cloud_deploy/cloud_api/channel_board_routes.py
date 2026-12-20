@@ -2582,17 +2582,45 @@ async def channel_watchlist_run_api(request: Request):
         )
 
 
-def _is_ops_or_admin(request: Request) -> bool:
-    """运维一门 Cookie 或会员表管理员角色（role=='admin' / username=='admin'）均为真。"""
+def _member_admin_ops_role(request: Request) -> str:
+    """会员会话下的 admin/ops 角色；无则空串。"""
+    member = _member_user_from_request(request)
+    if not isinstance(member, dict):
+        token = resolve_member_token(None, request)
+        if not token:
+            return ""
+        try:
+            from cloud_deploy.cloud_api import database as db
+            from cloud_deploy.cloud_api.member_entitlements import enrich_member_profile
+
+            user = user_from_token(token)
+            profile = enrich_member_profile(db.get_member_profile(int(user["id"])), int(user["id"])) or {}
+            member = {**user, **profile}
+        except Exception:
+            return ""
+    role = str(member.get("role") or "").strip().lower()
+    if role in ("admin", "ops"):
+        return role
+    plan = str(member.get("plan_code") or "").strip().lower()
+    if plan in ("admin", "ops"):
+        return plan
+    uname = str(member.get("username") or "").strip().lower()
+    if uname == "admin" or bool(member.get("is_admin")) or plan == "admin":
+        return "admin"
+    return ""
+
+
+def _is_ai_saas_admin(request: Request) -> bool:
     if _ops_cookie_ok(request):
         return True
-    member = _member_user_from_request(request)
-    if isinstance(member, dict):
-        role = str(member.get("role") or "").strip().lower()
-        uname = str(member.get("username") or "").strip().lower()
-        if role == "admin" or uname == "admin" or bool(member.get("is_admin")):
-            return True
-    return False
+    return _member_admin_ops_role(request) in ("admin", "ops")
+
+
+def _is_ops_or_admin(request: Request) -> bool:
+    """运维一门 Cookie 或会员 admin/ops（含历史 admin 判定）。"""
+    if _ops_cookie_ok(request):
+        return True
+    return _member_admin_ops_role(request) in ("admin", "ops")
 
 
 _PRO_PLAN_CODES = frozenset({"pro", "pro_monthly", "pro_yearly", "svip", "vip_pro"})
@@ -2856,6 +2884,7 @@ def channel_ops_role_api(request: Request):
         {
             "ok": True,
             "is_ops_admin": _is_ops_or_admin(request),
+            "is_ai_saas_admin": _is_ai_saas_admin(request),
             "is_pro": _has_pro_access(request),
         },
         headers={**_NO_STORE, "X-Channel-Board": "1"},

@@ -441,6 +441,24 @@ def _init_db_on_conn(conn) -> None:
                     init_premium_pg_schema(conn)
             except Exception:
                 pass
+            c.execute(
+                """
+                CREATE TABLE IF NOT EXISTS public.admin_ai_saas_evals (
+                    goods_id TEXT PRIMARY KEY,
+                    model TEXT,
+                    total_score DOUBLE PRECISION,
+                    grade TEXT,
+                    current_level TEXT,
+                    target_form TEXT,
+                    eval_json JSONB,
+                    agent_prompt TEXT,
+                    status TEXT NOT NULL DEFAULT 'evaluated',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                CREATE INDEX IF NOT EXISTS idx_admin_ai_saas_grade
+                    ON public.admin_ai_saas_evals (grade, total_score DESC NULLS LAST);
+                """
+            )
 
 
 def _migrate_legacy_columns(c) -> None:
