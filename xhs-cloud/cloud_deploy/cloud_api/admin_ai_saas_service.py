@@ -387,35 +387,176 @@ def _enrich_snapshot(goods_id: str, base: dict) -> dict[str, Any]:
     return snap
 
 
+_DOMESTIC_KW = (
+    "公考",
+    "国考",
+    "省考",
+    "事业单位",
+    "考研",
+    "教资",
+    "教师资格证",
+    "中小学",
+    "高考",
+    "中考",
+    "公务员",
+    "行测",
+    "申论",
+    "编制",
+)
+
+
+def _guess_market_from_title(title: str) -> str:
+    t = (title or "").strip()
+    for kw in _DOMESTIC_KW:
+        if kw in t:
+            return "domestic_only"
+    return "global_ready"
+
+
 def _mock_eval_json(snap: dict) -> dict[str, Any]:
+    title = str(snap.get("title") or "")
+    market = _guess_market_from_title(title)
+    if market == "domestic_only":
+        return {
+            "dimensions": {
+                "pay_willingness": 17,
+                "tool_feasibility": 18,
+                "agent_dev_difficulty": 12,
+                "xhs_note_reuse": 10,
+                "moat_repurchase": 14,
+                "global_readiness": 4,
+            },
+            "total_score": 71,
+            "grade": "A",
+            "current_level": "Level2",
+            "target_form": "国内考公/教辅资料包 + 轻量刷题（仅国内参考）",
+            "mvp_days": 14,
+            "competitor_angle": "深耕本土考纲与真题更新节奏。",
+            "ultimate_design": "仅限大陆考情；不建议出海。",
+            "market_attribution": "domestic_only",
+            "market_label_zh": "仅国内参考",
+            "global_readiness_note": "强本土考试/教材限定，出海适配度低。",
+        }
     return {
         "dimensions": {
-            "pay_willingness": 16,
-            "tool_feasibility": 20,
-            "agent_dev_difficulty": 14,
-            "xhs_note_reuse": 11,
-            "moat_repurchase": 15,
+            "pay_willingness": 17,
+            "tool_feasibility": 22,
+            "agent_dev_difficulty": 15,
+            "xhs_note_reuse": 12,
+            "moat_repurchase": 16,
+            "global_readiness": 18,
         },
-        "total_score": 76,
+        "total_score": 82,
         "grade": "A",
-        "current_level": "Level2",
-        "target_form": "垂类 Web 小程序 + 模板一键生成（小红书引流复用爆款笔记结构）",
-        "mvp_days": 14,
-        "competitor_angle": "从「资料包」升级为「可输入即出结果」的轻 SaaS，定价略高于资料但低于通用工具。",
-        "ultimate_design": "用户粘贴小红书场景需求 → Agent 生成可下载成果 + 分享卡片回流。",
+        "current_level": "Level3",
+        "target_form": "AI 测评 / 模板生成器 · 英文主站 + 按次解锁",
+        "mvp_days": 3,
+        "competitor_angle": "比通用 ChatGPT 更垂直、更短路径出结果，TikTok 15 秒演示转化。",
+        "ultimate_design": "Landing → 单次测评/生成 → 支付解锁完整报告 → 分享卡回流。",
+        "market_attribution": "global_ready",
+        "market_label_zh": "🌍 推荐出海",
+        "global_readiness_note": "全球通用人性痛点，可英文 SEO + 短视频引流。",
+        "global_positioning_en": "Instant AI personality & aesthetics toolkit for creators — quiz results worth sharing on TikTok & IG.",
+        "overseas_pricing": "$4.99 per report · $14.99/mo lite sub · $19.99 lifetime intro bundle",
+        "tiktok_ig_hooks": [
+            "POV: You finally understand your aesthetic in 60 seconds — link in bio.",
+            "This free quiz roasted my style然后给了改妆清单… paid unlock = full PDF.",
+            "Stop scrolling: 3 questions → your creator archetype + monetization angle.",
+        ],
     }
 
 
-EVAL_SYSTEM = """你是小红书虚拟资料赛道的产品总监，专注「付费验证过的需求 → AI 工具 / 微 SaaS」立项。
-根据商品快照输出严格 JSON，字段：
-dimensions: { pay_willingness:0-20, tool_feasibility:0-25, agent_dev_difficulty:0-20, xhs_note_reuse:0-15, moat_repurchase:0-20 }
-total_score: 0-100 加权合计
+EVAL_SYSTEM = """你是小红书虚拟资料赛道的产品总监，专注「付费验证过的需求 → AI 工具 / 微 SaaS」立项，并评估出海适配度。
+根据商品快照输出严格 JSON：
+
+dimensions（六项国内立项 + 出海硬维度，共七项；total_score 只合计前六项，满分 100）:
+{
+  pay_willingness:0-20,
+  tool_feasibility:0-25,
+  agent_dev_difficulty:0-20,
+  xhs_note_reuse:0-15,
+  moat_repurchase:0-20,
+  global_readiness:0-20
+}
+total_score: 前六项加权合计 0-100（不要把 global_readiness 加入 total_score）
 grade: S/A/B/C（S≥85,A70-84,B55-69,C<55）
 current_level: Level1|Level2|Level3|Level4
-target_form: 小红书场景下终极高杠杆产品形态（一句话 + 3 行要点 ultimate_design）
+target_form: 小红书场景下终极高杠杆产品形态
 mvp_days: 整数
 competitor_angle: 竞品切入点
-ultimate_design: 字符串"""
+ultimate_design: 字符串
+
+【出海适配度 · 硬维度】
+market_attribution: "domestic_only" | "global_ready"
+  - domestic_only: 强中国本土限定（国内公考/事业单位/国内中小学教材/考研等）→ market_label_zh 固定写「仅国内参考」
+  - global_ready: 全球通用人性痛点（心理人格美学测评、AI简历面试、摄影修图风格诊断、效率模板生成器、育儿创意工具等）→ market_label_zh 固定写「🌍 推荐出海」
+global_readiness_note: 一句话说明归属判断
+
+当 market_attribution=global_ready 时还必须输出：
+global_positioning_en: 英文产品定位与卖点（适配 TikTok/Instagram/Pinterest/Google SEO）
+overseas_pricing: 海外定价策略（示例 $4.99 按次 / $9.99–$19.99 买断或轻订阅）
+tiktok_ig_hooks: 恰好 3 条英文或中英混搭短视频引流脚本
+
+当 market_attribution=domestic_only 时：不要输出 global_positioning_en / overseas_pricing / tiktok_ig_hooks（可省略或空）。"""
+
+
+def _normalize_eval_parsed(parsed: dict[str, Any], snap: dict | None = None) -> dict[str, Any]:
+    """补齐市场归属与 global_ready 必填字段。"""
+    out = dict(parsed or {})
+    dims = out.get("dimensions") or {}
+    if not isinstance(dims, dict):
+        dims = {}
+    dims.setdefault("global_readiness", 0)
+    out["dimensions"] = dims
+
+    ma = str(out.get("market_attribution") or "").strip().lower()
+    if ma not in ("domestic_only", "global_ready"):
+        ma = _guess_market_from_title(str((snap or {}).get("title") or ""))
+        out["market_attribution"] = ma
+    if out["market_attribution"] == "domestic_only":
+        out["market_label_zh"] = "仅国内参考"
+        gr = float(dims.get("global_readiness") or 0)
+        if gr > 12:
+            dims["global_readiness"] = min(gr, 12)
+    else:
+        out["market_attribution"] = "global_ready"
+        out["market_label_zh"] = "🌍 推荐出海"
+        out.setdefault("global_positioning_en", "")
+        out.setdefault("overseas_pricing", "")
+        hooks = out.get("tiktok_ig_hooks")
+        if not isinstance(hooks, list):
+            hooks = []
+        while len(hooks) < 3:
+            hooks.append("")
+        out["tiktok_ig_hooks"] = hooks[:3]
+
+    core_keys = (
+        "pay_willingness",
+        "tool_feasibility",
+        "agent_dev_difficulty",
+        "xhs_note_reuse",
+        "moat_repurchase",
+    )
+    if out.get("total_score") is None:
+        out["total_score"] = sum(float(dims.get(k) or 0) for k in core_keys)
+    if not out.get("grade"):
+        out["grade"] = _grade_from_score(float(out["total_score"]))
+    return out
+
+
+OVERSEAS_GOLDEN_STACK_SPEC = """## 海外轻工具黄金开发技术栈（写死 · 禁止擅自替换）
+
+- **框架**：Next.js（App Router）+ TypeScript + Tailwind CSS + shadcn/ui
+- **多语言**：`next-intl`（默认 `en` 英文主站，预留 ja / ko / es / zh-Hant 扩展位）
+- **数据与登录**：Supabase（Postgres + Google OAuth，按功能需要启用）
+- **海外收款**：LemonSqueezy 或 Paddle（MoR 代理收单；Webhook 验签后解锁权益；支持按次付费与买断）
+- **部署与 SEO**：Vercel 一键部署 + 完整 OpenGraph / Sitemap / Meta SEO
+- **交付标准**：Cursor / Antigravity **1～3 天**内可独立跑通完整 MVP：
+  - 营销 Landing Page
+  - 核心工具交互页（输入 → AI 生成 → 预览）
+  - 支付解锁闭环（未付模糊/限额，付后完整导出）
+
+.env.example 必须包含：NEXT_PUBLIC_SUPABASE_*、OPENAI_COMPAT_*、LEMON_SQUEEZY_WEBHOOK_SECRET 或 PADDLE_WEBHOOK_SECRET。"""
 
 
 def _persist_eval_row(row: dict[str, Any], parsed: dict[str, Any]) -> None:
@@ -515,6 +656,7 @@ def run_evaluate(goods_id: str, *, mock: bool = False, force: bool = False) -> d
         parsed, usage = chat_json_with_usage(EVAL_SYSTEM, user_payload)
         model = usage.model
 
+    parsed = _normalize_eval_parsed(parsed, snap)
     dims = parsed.get("dimensions") or {}
     total = parsed.get("total_score")
     if total is None:
@@ -532,7 +674,8 @@ def run_evaluate(goods_id: str, *, mock: bool = False, force: bool = False) -> d
         "agent_prompt": "",
         "status": "evaluated",
     }
-    row["agent_prompt"] = build_agent_pack(gid, snap, row)
+    bundle = build_export_bundle(gid, snap, row)
+    row["agent_prompt"] = bundle.get("pack_preview") or ""
     _persist_eval_row(row, parsed)
     row["eval_json"] = parsed
     return row
@@ -544,45 +687,134 @@ def _ai_configured() -> bool:
     return ai_configured()
 
 
-def build_agent_pack(goods_id: str, snap: dict, eval_row: dict) -> str:
+def _eval_dict(eval_row: dict) -> dict[str, Any]:
     ev = eval_row.get("eval_json") if isinstance(eval_row.get("eval_json"), dict) else eval_row
-    if not isinstance(ev, dict):
-        ev = {}
-    lines = [
-        "# AI Agent 全自动开发任务包",
+    return ev if isinstance(ev, dict) else {}
+
+
+def build_export_files(goods_id: str, snap: dict, eval_row: dict) -> dict[str, str]:
+    ev = _eval_dict(eval_row)
+    ma = str(ev.get("market_attribution") or "domestic_only")
+    f01 = "\n".join(
+        [
+            "# 01 商品快照",
+            "",
+            f"- goods_id: `{goods_id}`",
+            f"- 标题：{snap.get('title')}",
+            f"- 店铺：{snap.get('store_name')}",
+            f"- 成交价约：¥{snap.get('deal_price')}",
+            f"- 近30天增量：{snap.get('sum_delta_30d')}",
+            f"- 持续付费天数：{snap.get('sustained_pay_days')}",
+            f"- 估算30天GMV：¥{snap.get('est_30d_gmv')}",
+            f"- 同款竞争店数：{snap.get('same_style_store_n')}",
+            "",
+            "## 30天增量曲线",
+            "```json",
+            json.dumps(snap.get("curve_30d") or [], ensure_ascii=False, indent=2),
+            "```",
+        ]
+    )
+
+    global_lines = [
+        "# 02 立项评估与出海适配",
         "",
-        f"## 源商品（小红书付费验证） goods_id={goods_id}",
-        f"- 标题：{snap.get('title')}",
-        f"- 成交价约：¥{snap.get('deal_price')}",
-        f"- 近30天增量：{snap.get('sum_delta_30d')} · 持续付费天数：{snap.get('sustained_pay_days')}",
-        f"- 估算30天GMV：¥{snap.get('est_30d_gmv')}",
-        f"- 同款竞争店数：{snap.get('same_style_store_n')}",
-        "",
-        "## 联网竞品调研（必须先做）",
-        "1. 用标题核心词 +「工具/小程序/SaaS」在 Google / ProductHunt / 国内同类产品站搜索；",
-        "2. 列出 3 个直接竞品 + 定价 + 核心功能差一句；",
-        "3. 明确我们相对小红书原品的差异化：更快交付 / 更强个性化 / 更适合笔记引流。",
-        "",
-        "## MVP 范围",
+        f"- 综合评级：**{eval_row.get('grade')}** · 总分 **{eval_row.get('total_score')}**",
+        f"- 现状层级：{eval_row.get('current_level') or ev.get('current_level')}",
         f"- 目标形态：{eval_row.get('target_form') or ev.get('target_form')}",
-        f"- 评级：{eval_row.get('grade')} · 总分 {eval_row.get('total_score')}",
-        f"- 预计开发：{ev.get('mvp_days', 14)} 人日",
-        f"- 竞品切入：{ev.get('competitor_angle', '')}",
+        f"- 市场归属：**{ev.get('market_label_zh') or ('🌍 推荐出海' if ma == 'global_ready' else '仅国内参考')}** (`{ma}`)",
+        f"- 出海适配度得分：{((ev.get('dimensions') or {}).get('global_readiness', '—'))} / 20",
+        f"- 说明：{ev.get('global_readiness_note') or ev.get('ultimate_design') or ''}",
         "",
-        "## 架构建议",
-        "- 前端：Vue3 或 Next 单页 + 微信/小红书分享卡片",
-        "- 后端：FastAPI / Node + OpenAI 兼容 API",
-        "- 数据：PostgreSQL 用户表 + 生成任务表；核心 prompt 模板化",
-        "",
-        "## 一键开发 Prompt（交给 Cursor / Antigravity）",
-        "```",
-        f"请基于以下小红书已验证需求实现 MVP 微 SaaS：{snap.get('title')}",
-        f"终极形态：{ev.get('ultimate_design') or eval_row.get('target_form')}",
-        "必须包含：用户输入 → AI 生成 → 可下载/可复制结果 → 简单订阅或按次付费占位。",
-        "技术栈自选但须可本地 docker compose 起服务；写清 README 与 .env.example。",
+        "## 六维 + 出海维度",
+        "```json",
+        json.dumps(
+            {
+                "dimensions": ev.get("dimensions"),
+                "competitor_angle": ev.get("competitor_angle"),
+                "mvp_days": ev.get("mvp_days"),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
         "```",
     ]
-    return "\n".join(lines)
+    if ma == "global_ready":
+        global_lines.extend(
+            [
+                "",
+                "## 🌍 英文定位 & 卖点",
+                ev.get("global_positioning_en") or "",
+                "",
+                "## 海外定价",
+                ev.get("overseas_pricing") or "",
+                "",
+                "## TikTok / IG 引流钩子（3 条）",
+            ]
+        )
+        for i, hook in enumerate(ev.get("tiktok_ig_hooks") or [], 1):
+            global_lines.append(f"{i}. {hook}")
+    f02 = "\n".join(global_lines)
+
+    prompt_lines = [
+        "# 03 AI Agent 一键开发提示词",
+        "",
+        OVERSEAS_GOLDEN_STACK_SPEC,
+        "",
+        "## 联网竞品调研（必须先做）",
+        "1. 用英文核心词 + tool / quiz / generator 在 Google、Product Hunt、Pinterest 搜索；",
+        "2. 列出 3 个海外直接竞品 + 定价 + 功能差一句；",
+        "3. 对齐小红书已验证痛点，强化「更短路径出结果 + 可分享卡片」。",
+        "",
+        "## MVP 产品要求",
+        f"- 源需求标题：{snap.get('title')}",
+        f"- 终极形态：{ev.get('ultimate_design') or eval_row.get('target_form')}",
+        f"- 预计工期：{ev.get('mvp_days', 3)} 人日（海外轻工具 1～3 天闭环）",
+        f"- 竞品切入：{ev.get('competitor_angle', '')}",
+    ]
+    if ma == "global_ready":
+        prompt_lines.extend(
+            [
+                "",
+                "## 🌍 Global GTM（必须实现英文主站）",
+                f"- Positioning: {ev.get('global_positioning_en') or ''}",
+                f"- Pricing: {ev.get('overseas_pricing') or ''}",
+                "- Short-video hooks:",
+            ]
+        )
+        for hook in ev.get("tiktok_ig_hooks") or []:
+            prompt_lines.append(f"  - {hook}")
+
+    prompt_lines.extend(
+        [
+            "",
+            "## 一键开发 Prompt（粘贴给 Cursor / Antigravity）",
+            "",
+            "```",
+            f"Build a production-ready overseas micro-SaaS MVP validated on Xiaohongshu: {snap.get('title')}",
+            "Follow the locked stack: Next.js App Router + TS + Tailwind + shadcn/ui + next-intl (default en),",
+            "Supabase auth/data, LemonSqueezy or Paddle checkout with signed webhooks, deploy on Vercel with full SEO.",
+            "Pages: (1) marketing landing with OG tags (2) core tool flow input→AI→preview (3) paywall unlock.",
+            f"Product outcome: {ev.get('ultimate_design') or eval_row.get('target_form')}",
+            "Deliver runnable repo, README, .env.example, and webhook unlock tests in 1-3 days.",
+            "```",
+        ]
+    )
+    f03 = "\n".join(prompt_lines)
+    return {
+        "01_商品快照.md": f01,
+        "02_立项评估与出海适配.md": f02,
+        "03_AI_Agent一键开发提示词.md": f03,
+    }
+
+
+def build_export_bundle(goods_id: str, snap: dict, eval_row: dict) -> dict[str, Any]:
+    files = build_export_files(goods_id, snap, eval_row)
+    pack_preview = "\n\n---\n\n".join(files[k] for k in sorted(files.keys()))
+    return {"files": files, "pack_preview": pack_preview, "primary_file": "03_AI_Agent一键开发提示词.md"}
+
+
+def build_agent_pack(goods_id: str, snap: dict, eval_row: dict) -> str:
+    return build_export_bundle(goods_id, snap, eval_row)["pack_preview"]
 
 
 def export_pack(goods_id: str) -> dict[str, Any]:
@@ -595,11 +827,18 @@ def export_pack(goods_id: str) -> dict[str, Any]:
             raise ValueError("请先完成 AI 评估")
         if ev.get("grade") not in ("S", "A") and ev.get("status") != "approved":
             raise ValueError("仅 S/A 级或已批准立项可导出任务包")
-        pack = ev.get("agent_prompt") or ""
-        if not pack:
-            snap = _goods_snapshot(gid, mock=False)
-            pack = build_agent_pack(gid, snap, ev)
-        return {"goods_id": gid, "grade": ev.get("grade"), "pack": pack}
+        snap = _goods_snapshot(gid, mock=gid.startswith("mock"))
+        bundle = build_export_bundle(gid, snap, ev)
+        files = bundle["files"]
+        primary = files.get("03_AI_Agent一键开发提示词.md") or bundle["pack_preview"]
+        return {
+            "goods_id": gid,
+            "grade": ev.get("grade"),
+            "market_attribution": (_eval_dict(ev).get("market_attribution")),
+            "files": files,
+            "pack": primary,
+            "pack_full": bundle["pack_preview"],
+        }
     finally:
         conn.close()
 

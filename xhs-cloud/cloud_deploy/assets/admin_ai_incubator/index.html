@@ -49,6 +49,15 @@
   .msg.err { background: rgba(220,80,70,.15); color: #ffb4ae; }
   .msg.ok { background: rgba(62,207,142,.12); color: #9ff0c8; }
   .gate { max-width: 420px; margin: 80px auto; text-align: center; padding: 24px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 12px; border-bottom: 1px solid var(--line); }
+  .chip { font-size: 0.8rem; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+  .chip.on { border-color: var(--warn); color: #ffe6a8; background: rgba(240,180,41,.12); }
+  .chip.global.on { border-color: #f87171; color: #fecaca; background: rgba(248,113,113,.15); }
+  .tag-global { color: #fca5a5; font-weight: 700; margin-right: 6px; font-size: 0.72rem; }
+  .tag-domestic { color: var(--muted); margin-right: 6px; font-size: 0.72rem; }
+  .global-card { border-color: rgba(248,113,113,.35); }
+  .global-card h2 { color: #fecaca; }
+  .hook { font-size: 0.82rem; margin: 6px 0; padding-left: 12px; border-left: 2px solid var(--line); }
   </style>
 </head>
 <body>
@@ -61,7 +70,7 @@
     <header class="top">
       <div>
         <h1>🛠️ AI 产品孵化与 SaaS 立项引擎</h1>
-        <p class="sub">L1 热库候选漏斗 · L2 六维立项评估 · 一键 Agent 开发任务包</p>
+        <p class="sub">L1 热库候选 · L2 立项 + 🌍 出海适配 · 黄金技术栈 Agent 任务包</p>
       </div>
       <div class="acts">
         <button id="btnEval" type="button">🤖 立即 AI 评估</button>
@@ -70,6 +79,10 @@
         <button id="btnRefresh" type="button" class="ghost">刷新</button>
       </div>
     </header>
+    <div class="filters" id="filterBar">
+      <button type="button" class="chip global" id="fltGlobal" title="仅 market_attribution=global_ready">🌍 仅看推荐出海 (Global)</button>
+      <button type="button" class="chip" id="fltS" title="S 级或总分≥85">🔥 S 级立项 (≥85分)</button>
+    </div>
     <div class="layout">
       <aside class="side">
         <div class="tabs">
@@ -87,8 +100,15 @@
             <h2 id="dTitle">—</h2>
             <p class="sub" id="dMeta"></p>
           </div>
+          <div class="card global-card hidden" id="dGlobalCard">
+            <h2 id="dGlobalTitle">🌍 出海适配度</h2>
+            <p id="dGlobalMeta" class="sub"></p>
+            <p id="dGlobalEn"></p>
+            <p id="dGlobalPrice" class="sub"></p>
+            <div id="dGlobalHooks"></div>
+          </div>
           <div class="card">
-            <h2>六维评分</h2>
+            <h2>立项评分（含 🌍 出海维度）</h2>
             <div class="radar-wrap">
               <canvas id="radar" width="260" height="260"></canvas>
               <div class="dims" id="dims"></div>
@@ -110,7 +130,32 @@
   </div>
 <script>
 (function () {
-  var state = { tab: "l1", candidates: [], sTier: [], sel: null, mock: false };
+  var state = { tab: "l1", candidates: [], sTier: [], sel: null, mock: false, fltGlobal: false, fltS: false };
+
+  function evalJsonOf(it) {
+    if (!it) return {};
+    var ev = it.eval || it;
+    var ej = ev.eval_json;
+    if (typeof ej === "string") { try { ej = JSON.parse(ej); } catch (e) { ej = {}; } }
+    if (ej && typeof ej === "object") return ej;
+    if (ev && ev.dimensions) return ev;
+    return {};
+  }
+
+  function passesFilter(it) {
+    var ej = evalJsonOf(it);
+    var ev = it.eval || {};
+    if (state.fltGlobal) {
+      var ma = ej.market_attribution || ev.market_attribution;
+      if (ma !== "global_ready") return false;
+    }
+    if (state.fltS) {
+      var sc = Number(ev.total_score != null ? ev.total_score : ej.total_score);
+      var gr = ev.grade || ej.grade;
+      if (!(gr === "S" || sc >= 85)) return false;
+    }
+    return true;
+  }
   var gate = document.getElementById("gate");
   var app = document.getElementById("app");
   var msgEl = document.getElementById("msg");
@@ -137,8 +182,14 @@
 
   function fmtItem(it) {
     var ev = it.eval || {};
+    var ej = evalJsonOf(it);
     var g = ev.grade ? '<span class="grade ' + ev.grade + '">' + ev.grade + "</span>" : "";
+    var ma = ej.market_attribution;
+    var mtag = "";
+    if (ma === "global_ready") mtag = '<span class="tag-global">🌍 推荐出海</span>';
+    else if (ma === "domestic_only" || ev.grade) mtag = '<span class="tag-domestic">仅国内参考</span>';
     return (
+      mtag +
       g +
       '<div class="t">' +
       (it.title || it.goods_id) +
@@ -159,8 +210,12 @@
     document.querySelectorAll(".tab").forEach(function (b) {
       b.classList.toggle("on", b.getAttribute("data-tab") === state.tab);
     });
-    var rows = state.tab === "l1" ? state.candidates : state.sTier;
+    var rows = (state.tab === "l1" ? state.candidates : state.sTier).filter(passesFilter);
     ul.innerHTML = "";
+    if (!rows.length) {
+      ul.innerHTML = '<li class="item"><div class="m">无符合筛选条件的条目（可先评估或关闭筛选）</div></li>';
+      return;
+    }
     rows.forEach(function (it) {
       var li = document.createElement("li");
       li.className = "item" + (state.sel && state.sel.goods_id === it.goods_id ? " on" : "");
@@ -185,10 +240,8 @@
       (it.deal_price || "—") +
       " · 30d增量 " +
       (it.sum_delta_30d || 0);
-    var ev = (it.eval && it.eval.eval_json) || (it.eval_json) || (it.eval && it.eval);
-    if (typeof ev === "string") try { ev = JSON.parse(ev); } catch (e) { ev = null; }
-    var dims = (ev && ev.dimensions) || (it.eval && it.eval.eval_json && it.eval.eval_json.dimensions);
-    if (typeof dims === "undefined" && it.eval_json && it.eval_json.dimensions) dims = it.eval_json.dimensions;
+    var ev = evalJsonOf(it);
+    var dims = (ev && ev.dimensions) || {};
     drawRadar(dims || {});
     renderDims(dims || {}, it.eval || it);
     var level = (it.eval && it.eval.current_level) || (ev && ev.current_level) || "—";
@@ -199,6 +252,38 @@
     document.getElementById("dUltimate").textContent = ult;
     document.getElementById("dPack").textContent =
       (it.eval && it.eval.agent_prompt) || "评估后生成任务包";
+    var gCard = document.getElementById("dGlobalCard");
+    var ma = ev.market_attribution;
+    if (ma === "global_ready") {
+      gCard.classList.remove("hidden");
+      document.getElementById("dGlobalTitle").textContent = "🌍 推荐出海 · Global Readiness";
+      document.getElementById("dGlobalMeta").textContent =
+        (ev.market_label_zh || "") +
+        " · 出海分 " +
+        (dims.global_readiness != null ? dims.global_readiness : "—") +
+        "/20 · " +
+        (ev.global_readiness_note || "");
+      document.getElementById("dGlobalEn").textContent = ev.global_positioning_en || "";
+      document.getElementById("dGlobalPrice").textContent = ev.overseas_pricing ? "定价：" + ev.overseas_pricing : "";
+      var hooksEl = document.getElementById("dGlobalHooks");
+      hooksEl.innerHTML = "";
+      (ev.tiktok_ig_hooks || []).forEach(function (h, idx) {
+        if (!h) return;
+        var p = document.createElement("p");
+        p.className = "hook";
+        p.textContent = (idx + 1) + ". " + h;
+        hooksEl.appendChild(p);
+      });
+    } else if (ma === "domestic_only") {
+      gCard.classList.remove("hidden");
+      document.getElementById("dGlobalTitle").textContent = "仅国内参考";
+      document.getElementById("dGlobalMeta").textContent = ev.global_readiness_note || "强本土限定，不建议出海。";
+      document.getElementById("dGlobalEn").textContent = "";
+      document.getElementById("dGlobalPrice").textContent = "";
+      document.getElementById("dGlobalHooks").innerHTML = "";
+    } else {
+      gCard.classList.add("hidden");
+    }
   }
 
   var DIM_LABELS = [
@@ -207,6 +292,7 @@
     ["agent_dev_difficulty", "Agent难度", 20],
     ["xhs_note_reuse", "爆文复用", 15],
     ["moat_repurchase", "蓝海复购", 20],
+    ["global_readiness", "🌍出海适配", 20],
   ];
 
   function drawRadar(dims) {
@@ -340,8 +426,14 @@
     })
       .then(function (res) {
         if (!res.json.ok) throw new Error(res.json.detail || res.json.error || "导出失败");
-        var t = res.json.pack || "";
-        if (navigator.clipboard) return navigator.clipboard.writeText(t).then(function () { showMsg("已复制到剪贴板", true); });
+        var t = res.json.pack || res.json.pack_full || "";
+        var files = res.json.files || {};
+        if (files["03_AI_Agent一键开发提示词.md"]) t = files["03_AI_Agent一键开发提示词.md"];
+        if (navigator.clipboard) {
+          return navigator.clipboard.writeText(t).then(function () {
+            showMsg("已复制 03_AI_Agent一键开发提示词.md", true);
+          });
+        }
         showMsg("请手动复制下方任务包", true);
         document.getElementById("dPack").textContent = t;
       })
@@ -353,6 +445,16 @@
       renderList();
     };
   });
+  document.getElementById("fltGlobal").onclick = function () {
+    state.fltGlobal = !state.fltGlobal;
+    document.getElementById("fltGlobal").classList.toggle("on", state.fltGlobal);
+    renderList();
+  };
+  document.getElementById("fltS").onclick = function () {
+    state.fltS = !state.fltS;
+    document.getElementById("fltS").classList.toggle("on", state.fltS);
+    renderList();
+  };
   boot();
 })();
 </script>
