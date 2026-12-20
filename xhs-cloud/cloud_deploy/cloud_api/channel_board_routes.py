@@ -2073,6 +2073,21 @@ def _serve_store_board_file(request: Request, path: str = "", *, api_style: bool
         )
     if not rel or (rel.endswith("/") and not wants_data):
         rel = "index.html"
+    # 防逆向（P0）：爆发店透视 mode=surge_pro 仅高阶版/管理员可访问
+    is_pro = _has_pro_access(request)
+    if (request.query_params.get("mode") or "").strip().lower() == "surge_pro" and not is_pro:
+        return HTMLResponse(
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/>"
+            "<title>爆发店透视 · 高阶版专属</title>"
+            "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;color:#0f172a}"
+            ".card{max-width:440px;padding:28px 26px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.08);text-align:center}"
+            ".tag{display:inline-block;padding:3px 10px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:12px;font-weight:700;margin-bottom:10px}"
+            "h2{margin:0 0 10px;font-size:18px}p{margin:0;font-size:13.5px;color:#475569;line-height:1.65}</style></head>"
+            "<body><div class='card'><div class='tag'>PRO 高阶版专属</div><h2>爆发店透视已锁定</h2>"
+            "<p>「爆发店透视」提供头部爆发店铺 Top20 爆品拆解与异动信号，仅对高阶版（PRO/SVIP）与管理员开放。<br/>如需解锁全量高阶功能，请联系升级高阶版。</p></div></body></html>",
+            status_code=200,
+            headers=_NO_STORE,
+        )
     if rel.endswith("/") and wants_data:
         raise HTTPException(status_code=404, detail="not found")
     target = _safe_file(root, rel)
@@ -2080,6 +2095,23 @@ def _serve_store_board_file(request: Request, path: str = "", *, api_style: bool
         raise HTTPException(status_code=404, detail="not found")
     if wants_data and str(target).lower().endswith((".html", ".htm")):
         raise HTTPException(status_code=404, detail="not a data file")
+    # 防逆向（P0）：非高阶会员拉取店铺分片时，后端物理剥离 burst_top20 等爆发店 PRO 字段
+    if not is_pro and rel.lower().endswith(".json") and (
+        "shards/" in rel.lower() or os.path.basename(rel).lower().startswith("items_")
+    ):
+        try:
+            with open(target, encoding="utf-8") as f:
+                data = json.load(f)
+            rows = data if isinstance(data, list) else (data.get("items") if isinstance(data, dict) else None)
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict):
+                        for k in list(row.keys()):
+                            if k == "burst_top20" or k.startswith("surge_") or k.startswith("burst_"):
+                                row.pop(k, None)
+            return JSONResponse(data, headers=_NO_STORE)
+        except Exception:
+            pass
     return FileResponse(
         target,
         media_type=_media_type(rel),
