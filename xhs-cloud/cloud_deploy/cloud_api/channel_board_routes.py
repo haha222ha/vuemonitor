@@ -2003,11 +2003,11 @@ def _serve_note_board_file(request: Request, path: str = "", *, api_style: bool 
     # 双保险：数据路径不得回 HTML 壳
     if wants_data and str(target).lower().endswith((".html", ".htm")):
         raise HTTPException(status_code=404, detail="not a data file")
-    # 防逆向：普通会员请求笔记分片 shards/items_*.json 时，后端物理剥离 related_sku_ids / related_goods（带磁盘缓存）
+    # 防逆向：普通会员拉 shards/items_*.json → 剥离笔记挂品 + SVIP 高阶字段（磁盘缓存）
     base_name = os.path.basename(rel)
     if base_name.startswith("items_") and base_name.endswith(".json") and not _has_pro_access(request):
         try:
-            cache_dir = os.path.join(os.path.dirname(target), ".public_nosku")
+            cache_dir = os.path.join(os.path.dirname(target), ".public_member_lite")
             os.makedirs(cache_dir, exist_ok=True)
             cached = os.path.join(cache_dir, base_name)
             if (not os.path.isfile(cached)) or (os.path.getmtime(cached) < os.path.getmtime(target)):
@@ -2015,8 +2015,7 @@ def _serve_note_board_file(request: Request, path: str = "", *, api_style: bool 
                     obj = json.load(rf)
                 for it in obj.get("items") or []:
                     if isinstance(it, dict):
-                        it.pop("related_sku_ids", None)
-                        it.pop("related_goods", None)
+                        _strip_public_member_item_fields(it)
                 tmp_c = cached + ".tmp"
                 with open(tmp_c, "w", encoding="utf-8") as wf:
                     json.dump(obj, wf, ensure_ascii=False, separators=(",", ":"))
@@ -2565,6 +2564,30 @@ def _is_ops_or_admin(request: Request) -> bool:
 
 
 _PRO_PLAN_CODES = frozenset({"pro", "pro_monthly", "pro_yearly", "svip", "vip_pro"})
+
+# 比货 SVIP 灌包字段（与爬虫 xhs_board_svip_metrics 写出一致）；普通会员静态分片必须剥离
+_PRO_ONLY_ITEM_FIELDS = frozenset(
+    {
+        "hot_note_48h_n",
+        "hot_note_max_liked",
+        "intraday_delta",
+        "top_notes",
+        "cold_start_speed",
+        "is_fast_new",
+        "same_style_store_n",
+        "same_style_price_median",
+        "competition_tag",
+        "shelf_days",
+    }
+)
+
+
+def _strip_public_member_item_fields(it: dict) -> None:
+    """非高阶会员：防 F12 直拉 shards/items_*.json 拿到 PRO 情报。"""
+    for k in _PRO_ONLY_ITEM_FIELDS:
+        it.pop(k, None)
+    it.pop("related_sku_ids", None)
+    it.pop("related_goods", None)
 
 
 def _has_pro_access(request: Request) -> bool:
