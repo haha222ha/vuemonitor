@@ -2106,6 +2106,68 @@ def channel_stores_board_api_files(request: Request, path: str = ""):
     return _serve_store_board_file(request, path, api_style=True)
 
 
+class StoreDeepWatchBody(BaseModel):
+    store_id: str = Field(..., min_length=1)
+    sales_delta: int = 0
+    hidden_delta_gap: int = 0
+
+
+@router.post("/api/store-deep-watch")
+@router.post("/channel/api/store-deep-watch")
+async def channel_store_deep_watch_add(request: Request, body: StoreDeepWatchBody):
+    """店铺看板 · 手动加入全店深采监控池（写热库 PG）。"""
+    if not _cookie_ok(request):
+        raise HTTPException(status_code=401, detail="未登录")
+    sid = str(body.store_id or "").strip()
+    if not sid:
+        raise HTTPException(status_code=400, detail="store_id_required")
+    if not os.environ.get("XHS_DATABASE_URL", "").startswith("postgres"):
+        raise HTTPException(status_code=503, detail="XHS_DATABASE_URL 未配置")
+    try:
+        from cloud_deploy.cloud_api.database_pg import _conn, init_db
+
+        init_db()
+        conn = _conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS store_deep_watch_pool (
+                        store_id            TEXT PRIMARY KEY,
+                        source              TEXT NOT NULL DEFAULT 'auto_surge',
+                        sales_delta         INT NOT NULL DEFAULT 0,
+                        hidden_delta_gap    INT NOT NULL DEFAULT 0,
+                        fans_delta          INT NOT NULL DEFAULT 0,
+                        surge_level         TEXT NOT NULL DEFAULT 'normal',
+                        added_at            TIMESTAMPTZ DEFAULT NOW(),
+                        last_deep_crawled_at TIMESTAMPTZ,
+                        status              TEXT NOT NULL DEFAULT 'pending'
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    INSERT INTO store_deep_watch_pool (
+                      store_id, source, sales_delta, hidden_delta_gap, status, added_at
+                    ) VALUES (%s, 'manual', %s, %s, 'pending', NOW())
+                    ON CONFLICT (store_id) DO UPDATE SET
+                      source = 'manual',
+                      status = 'pending',
+                      sales_delta = GREATEST(store_deep_watch_pool.sales_delta, EXCLUDED.sales_delta),
+                      hidden_delta_gap = GREATEST(store_deep_watch_pool.hidden_delta_gap, EXCLUDED.hidden_delta_gap)
+                    """,
+                    (sid, int(body.sales_delta or 0), int(body.hidden_delta_gap or 0)),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)[:200]) from e
+    return JSONResponse({"ok": True, "store_id": sid})
+
+
 def _member_user_from_request(request: Request) -> dict | None:
     """登录会员（非运维 ops）；监控名单权威 = member_watchlist。"""
     if _ops_cookie_ok(request):
