@@ -2953,15 +2953,15 @@ def channel_notes_board_paginated_api(
     tw = (time_win or "").strip().lower()
     pr = (preset or "").strip().lower()
     lmin = int(liked_min or 0)
-    now_ts = time.time()
     cut_sec = 0
     if tw in ("24h", "1d"):
         cut_sec = 86400
     elif tw in ("48h", "2d") or pr == "48h":
         cut_sec = 2 * 86400
-    elif tw in ("7d",):
-        cut_sec = 7 * 86400
-    cut_iso = (datetime.now(timezone.utc) - timedelta(seconds=cut_sec)).strftime("%Y-%m-%d %H:%M:%S") if cut_sec else ""
+    elif tw.endswith("d") and tw[:-1].isdigit():
+        cut_sec = int(tw[:-1]) * 86400
+    bj_now = datetime.now(timezone(timedelta(hours=8)))
+    cut_iso = (bj_now - timedelta(seconds=cut_sec)).strftime("%Y-%m-%d %H:%M:%S") if cut_sec else ""
 
     filtered: list[dict] = []
     for it in all_items:
@@ -3009,6 +3009,13 @@ def channel_notes_board_paginated_api(
                 continue
         filtered.append(it)
 
+    def _er_val(x: dict) -> float:
+        vw = int(x.get("view_count") or 0)
+        if vw < 50:
+            return -1.0
+        eng = int(x.get("liked_count") or 0) + int(x.get("collected_count") or 0) + int(x.get("comments_count") or 0)
+        return (eng * 100.0) / vw
+
     sort_map = {
         "liked": lambda x: int(x.get("liked_count") or 0),
         "d_liked": lambda x: int(x.get("d_liked") or 0),
@@ -3018,6 +3025,8 @@ def channel_notes_board_paginated_api(
         "d_comments": lambda x: int(x.get("d_comments") or 0),
         "share": lambda x: int(x.get("share_count") or 0),
         "view": lambda x: int(x.get("view_count") or 0),
+        "engage_rate": _er_val,
+        "image_count": lambda x: int(x.get("image_count") or 0),
         "create_time": lambda x: str(x.get("create_time_iso") or x.get("create_time") or ""),
     }
     key_fn = sort_map.get(sort or "liked", sort_map["liked"])
