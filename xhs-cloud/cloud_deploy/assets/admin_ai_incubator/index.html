@@ -1,462 +1,514 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AI 产品孵化与 SaaS 立项引擎</title>
-  <style>
-    :root {
-      --bg: #0f1419; --panel: #1a2332; --line: #2d3a4d; --ink: #e8eef5; --muted: #8b9cb3;
-      --accent: #5b9fd4; --ok: #3ecf8e; --warn: #f0b429; --radius: 12px;
-      --font: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--ink); min-height: 100vh; }
-  .top { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-  h1 { margin: 0; font-size: 1.15rem; font-weight: 700; }
-  .sub { margin: 4px 0 0; font-size: 0.82rem; color: var(--muted); }
-  .acts { display: flex; gap: 8px; flex-wrap: wrap; }
-  button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 9px 14px; background: var(--accent); color: #0b1220; font-weight: 650; }
-  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--ink); }
-  button.ok { background: var(--ok); color: #052014; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .layout { display: grid; grid-template-columns: minmax(280px, 38%) 1fr; gap: 0; min-height: calc(100vh - 72px); }
-  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
-  .side { border-right: 1px solid var(--line); overflow: auto; max-height: calc(100vh - 72px); }
-  .main { padding: 16px 20px 32px; overflow: auto; }
-  .tabs { display: flex; gap: 6px; padding: 12px; border-bottom: 1px solid var(--line); }
-  .tab { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 0.82rem; }
-  .tab.on { background: rgba(91,159,212,.2); color: var(--ink); border-color: var(--accent); }
-  .list { list-style: none; margin: 0; padding: 8px; }
-  .item { padding: 10px 12px; border-radius: var(--radius); border: 1px solid transparent; cursor: pointer; margin-bottom: 6px; }
-  .item:hover { background: rgba(255,255,255,.04); }
-  .item.on { border-color: var(--accent); background: rgba(91,159,212,.08); }
-  .item .t { font-size: 0.88rem; font-weight: 600; line-height: 1.35; }
-  .item .m { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
-  .grade { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; margin-right: 6px; }
-  .grade.S { background: #ffe08a; color: #3d2f00; }
-  .grade.A { background: #b8f5d4; color: #0a3d24; }
-  .grade.B { background: #c5d8f0; color: #1a3550; }
-  .grade.C { background: #555; color: #ddd; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
-  .card h2 { margin: 0 0 10px; font-size: 1rem; }
-  .radar-wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
-  canvas { background: rgba(0,0,0,.2); border-radius: var(--radius); }
-  .dims { flex: 1; min-width: 220px; font-size: 0.85rem; }
-  .dims div { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line); }
-  pre.pack { white-space: pre-wrap; word-break: break-word; font-size: 0.78rem; max-height: 280px; overflow: auto; background: #0b1018; padding: 12px; border-radius: 8px; border: 1px solid var(--line); }
-  .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 0.85rem; }
-  .msg.err { background: rgba(220,80,70,.15); color: #ffb4ae; }
-  .msg.ok { background: rgba(62,207,142,.12); color: #9ff0c8; }
-  .gate { max-width: 420px; margin: 80px auto; text-align: center; padding: 24px; }
-  .filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 12px; border-bottom: 1px solid var(--line); }
-  .chip { font-size: 0.8rem; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
-  .chip.on { border-color: var(--warn); color: #ffe6a8; background: rgba(240,180,41,.12); }
-  .chip.global.on { border-color: #f87171; color: #fecaca; background: rgba(248,113,113,.15); }
-  .tag-global { color: #fca5a5; font-weight: 700; margin-right: 6px; font-size: 0.72rem; }
-  .tag-domestic { color: var(--muted); margin-right: 6px; font-size: 0.72rem; }
-  .global-card { border-color: rgba(248,113,113,.35); }
-  .global-card h2 { color: #fecaca; }
-  .hook { font-size: 0.82rem; margin: 6px 0; padding-left: 12px; border-left: 2px solid var(--line); }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI 产品孵化与出海 SaaS 立项台 · Admin</title>
+<style>
+  :root {
+    --bg: #090b10;
+    --panel: #111520;
+    --panel-2: #161b29;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-hover: rgba(129, 140, 248, 0.45);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --dim: #64748b;
+    --accent: #6366f1;
+    --accent-2: #818cf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --rose: #f43f5e;
+    --cyan: #06b6d4;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: radial-gradient(1200px 600px at 15% -10%, rgba(99,102,241,0.14), transparent 60%),
+                radial-gradient(900px 500px at 90% 0%, rgba(16,185,129,0.08), transparent 55%),
+                var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.5;
+  }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+
+  /* Topbar */
+  .topbar {
+    position: sticky; top: 0; z-index: 30;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 24px;
+    background: rgba(9, 11, 16, 0.82);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-logo {
+    width: 34px; height: 34px; border-radius: 10px;
+    background: linear-gradient(135deg, #6366f1, #06b6d4);
+    display: grid; place-items: center; font-size: 18px;
+    box-shadow: 0 0 24px rgba(99,102,241,0.35);
+  }
+  .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
+  .brand .sub { font-size: 12px; color: var(--muted); }
+  .top-actions { display: flex; align-items: center; gap: 10px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel-2);
+    transition: all 0.16s ease;
+  }
+  .btn:hover { border-color: var(--border-hover); background: #1c2235; }
+  .btn-primary {
+    background: linear-gradient(135deg, #6366f1, #4f46e5);
+    border-color: rgba(129,140,248,0.5); color: #fff;
+    box-shadow: 0 4px 16px rgba(99,102,241,0.28);
+  }
+  .btn-primary:hover { filter: brightness(1.1); }
+  .btn-success {
+    background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.45); color: #34d399;
+  }
+  .btn-success:hover { background: rgba(16,185,129,0.26); }
+
+  /* KPI Strip */
+  .kpi-strip {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
+    padding: 18px 24px 10px; max-width: 1560px; margin: 0 auto;
+  }
+  .kpi-card {
+    background: linear-gradient(180deg, rgba(22,27,41,0.9), rgba(17,21,32,0.9));
+    border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px;
+  }
+  .kpi-label { font-size: 12px; color: var(--muted); }
+  .kpi-val { font-size: 24px; font-weight: 800; margin-top: 4px; letter-spacing: -0.5px; }
+  .kpi-val.s-grade { color: #34d399; }
+  .kpi-val.global { color: #38bdf8; }
+  .kpi-val.gmv { color: #fbbf24; }
+
+  /* Workspace Split */
+  .workspace {
+    display: grid; grid-template-columns: 430px 1fr; gap: 16px;
+    padding: 12px 24px 28px; max-width: 1560px; margin: 0 auto;
+    height: calc(100vh - 165px);
+  }
+  .pane {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  /* Left Filter & List */
+  .filter-bar {
+    padding: 14px; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .search-row { display: flex; gap: 8px; }
+  .input {
+    flex: 1; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 12px; color: var(--text); font-size: 13px;
+    outline: none;
+  }
+  .input:focus { border-color: var(--accent-2); }
+  select.input { flex: 0 0 auto; width: 132px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.03); color: var(--muted);
+    transition: all 0.15s;
+  }
+  .chip.active {
+    background: rgba(99,102,241,0.2); border-color: rgba(129,140,248,0.6); color: #e0e7ff;
+  }
+  .list-scroll { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .item-card {
+    padding: 12px 14px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.015);
+    transition: all 0.15s;
+  }
+  .item-card:hover { border-color: rgba(129,140,248,0.35); background: rgba(99,102,241,0.06); }
+  .item-card.selected {
+    border-color: var(--accent-2); background: rgba(99,102,241,0.12);
+    box-shadow: 0 0 0 1px rgba(129,140,248,0.25);
+  }
+  .item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .item-title {
+    font-size: 13px; font-weight: 600; color: var(--text);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .item-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700;
+  }
+  .b-s { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.35); }
+  .b-a { background: rgba(99,102,241,0.2); color: #a5b4fc; border: 1px solid rgba(99,102,241,0.35); }
+  .b-b { background: rgba(245,158,11,0.16); color: #fbbf24; border: 1px solid rgba(245,158,11,0.3); }
+  .b-c { background: rgba(100,116,139,0.2); color: #94a3b8; }
+  .b-global { background: rgba(6,182,212,0.16); color: #22d3ee; border: 1px solid rgba(6,182,212,0.35); }
+
+  /* Right Detail Panel */
+  .detail-scroll { flex: 1; overflow-y: auto; padding: 22px 26px; }
+  .detail-head {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+    padding-bottom: 16px; border-bottom: 1px solid var(--border);
+  }
+  .detail-head h2 { font-size: 18px; font-weight: 700; line-height: 1.4; }
+  .detail-actions { display: flex; gap: 8px; flex-shrink: 0; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; }
+  .box {
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px;
+  }
+  .box h3 { font-size: 13px; color: var(--accent-2); margin-bottom: 12px; display: flex; align-items: center; gap: 6px; }
+  .score-row { margin-bottom: 10px; }
+  .score-row-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .bar-bg { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.07); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6366f1, #06b6d4); }
+  .kv-list { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .kv-item { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px dashed rgba(255,255,255,0.06); padding-bottom: 6px; }
+  .kv-item span:first-child { color: var(--muted); }
+  .kv-item span:last-child { font-weight: 600; text-align: right; }
+  .pre-box {
+    margin-top: 14px; background: #0a0d14; border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; font-family: ui-monospace, Consolas, monospace;
+    font-size: 12px; color: #cbd5e1; white-space: pre-wrap; max-height: 320px; overflow-y: auto;
+  }
+
+  /* 403 Gate */
+  .gate-wrap {
+    display: none; min-height: 100vh; place-items: center; padding: 24px;
+  }
+  .gate-card {
+    max-width: 440px; width: 100%; text-align: center;
+    background: var(--panel); border: 1px solid rgba(244,63,94,0.35);
+    border-radius: 18px; padding: 36px 28px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.5);
+  }
+  .gate-icon {
+    width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 16px;
+    background: rgba(244,63,94,0.14); color: #fb7185;
+    display: grid; place-items: center; font-size: 26px;
+  }
+  .gate-card h2 { font-size: 20px; margin-bottom: 8px; }
+  .gate-card p { font-size: 13px; color: var(--muted); margin-bottom: 22px; }
+  .gate-btns { display: flex; justify-content: center; gap: 10px; }
+
+  .toast {
+    position: fixed; right: 24px; bottom: 24px; z-index: 99;
+    background: #1e293b; border: 1px solid rgba(129,140,248,0.5);
+    color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45); display: none;
+  }
+  @media (max-width: 980px) {
+    .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+    .workspace { grid-template-columns: 1fr; height: auto; }
+  }
+</style>
 </head>
 <body>
-  <div id="gate" class="gate card hidden">
-    <h1>403</h1>
-    <p class="sub">仅 admin / ops 可访问 AI 孵化台</p>
-    <a href="/channel/hub/" style="color:var(--accent)">返回作战台</a>
+
+<div id="gate403" class="gate-wrap">
+  <div class="gate-card">
+    <div class="gate-icon">🔒</div>
+    <h2>仅限 Admin / 运维访问</h2>
+    <p>AI 产品孵化与出海 SaaS 立项台属于内部高敏决策中台，请先通过运维门或管理员账号登录后再访问。</p>
+    <div class="gate-btns">
+      <a class="btn btn-primary" href="/channel/hub/?view=ops">前往作战台登录</a>
+      <a class="btn" href="/admin/">前往运营后台</a>
+    </div>
   </div>
-  <div id="app" class="hidden">
-    <header class="top">
+</div>
+
+<div id="app" style="display:none;">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">⚡</div>
       <div>
-        <h1>🛠️ AI 产品孵化与 SaaS 立项引擎</h1>
-        <p class="sub">L1 热库候选 · L2 立项 + 🌍 出海适配 · 黄金技术栈 Agent 任务包</p>
+        <h1>AI 产品孵化与出海 SaaS 立项台 <span class="badge b-a" style="margin-left:6px;">ADMIN</span></h1>
+        <div class="sub">小红书真实付费数据 → 6 维 AI 立项评估 → Next.js 出海轻工具一键开发包</div>
       </div>
-      <div class="acts">
-        <button id="btnEval" type="button">🤖 立即 AI 评估</button>
-        <button id="btnApprove" type="button" class="ok">✅ 批准立项</button>
-        <button id="btnCopy" type="button" class="ghost">📋 复制 Agent 任务包</button>
-        <button id="btnRefresh" type="button" class="ghost">刷新</button>
+    </div>
+    <div class="top-actions">
+      <button class="btn" onclick="loadCandidates(false)">🔄 刷新候选池</button>
+      <button class="btn btn-primary" onclick="batchEvalTop(5)">🤖 批量评估 Top 5</button>
+      <a class="btn" href="/channel/hub/?view=ops">← 返回作战台</a>
+    </div>
+  </header>
+
+  <section class="kpi-strip">
+    <div class="kpi-card"><div class="kpi-label">L1 可工具化候选池</div><div id="kTotal" class="kpi-val">-</div></div>
+    <div class="kpi-card"><div class="kpi-label">🔥 S 级强烈立项 (≥85分)</div><div id="kS" class="kpi-val s-grade">-</div></div>
+    <div class="kpi-card"><div class="kpi-label">🌍 推荐出海 (Global Ready)</div><div id="kGlobal" class="kpi-val global">-</div></div>
+    <div class="kpi-card"><div class="kpi-label">候选池 30 日估算 GMV</div><div id="kGmv" class="kpi-val gmv">-</div></div>
+  </section>
+
+  <main class="workspace">
+    <section class="pane">
+      <div class="filter-bar">
+        <div class="search-row">
+          <input id="qInput" class="input" placeholder="搜索商品名 / 类目 / goods_id..." oninput="renderList()" />
+          <select id="sortSel" class="input" onchange="renderList()">
+            <option value="score">按 AI 总分</option>
+            <option value="gmv">按 30日 GMV</option>
+            <option value="pay_days">按持续付费天</option>
+          </select>
+        </div>
+        <div class="chips">
+          <button class="chip active" data-f="all" onclick="setFilter('all', this)">全部</button>
+          <button class="chip" data-f="global" onclick="setFilter('global', this)">🌍 仅看出海</button>
+          <button class="chip" data-f="s" onclick="setFilter('s', this)">🔥 S 级立项</button>
+          <button class="chip" data-f="uneval" onclick="setFilter('uneval', this)">⏳ 待评估</button>
+        </div>
       </div>
-    </header>
-    <div class="filters" id="filterBar">
-      <button type="button" class="chip global" id="fltGlobal" title="仅 market_attribution=global_ready">🌍 仅看推荐出海 (Global)</button>
-      <button type="button" class="chip" id="fltS" title="S 级或总分≥85">🔥 S 级立项 (≥85分)</button>
-    </div>
-    <div class="layout">
-      <aside class="side">
-        <div class="tabs">
-          <button type="button" class="tab on" data-tab="l1">L1 候选</button>
-          <button type="button" class="tab" data-tab="s">S/A 已评估</button>
+      <div id="listWrap" class="list-scroll"></div>
+    </section>
+
+    <section class="pane">
+      <div id="detailWrap" class="detail-scroll">
+        <div style="text-align:center;color:var(--muted);padding:120px 20px;">
+          ← 从左侧选择任意爆款商品，查看 6 维 AI 立项评估与出海开发任务包
         </div>
-        <ul id="listL1" class="list"></ul>
-        <ul id="listS" class="list hidden"></ul>
-      </aside>
-      <main class="main">
-        <div id="msg"></div>
-        <div id="emptyHint" class="card"><p class="sub">左侧选择候选商品查看六维雷达与立项分析</p></div>
-        <div id="detail" class="hidden">
-          <div class="card">
-            <h2 id="dTitle">—</h2>
-            <p class="sub" id="dMeta"></p>
-          </div>
-          <div class="card global-card hidden" id="dGlobalCard">
-            <h2 id="dGlobalTitle">🌍 出海适配度</h2>
-            <p id="dGlobalMeta" class="sub"></p>
-            <p id="dGlobalEn"></p>
-            <p id="dGlobalPrice" class="sub"></p>
-            <div id="dGlobalHooks"></div>
-          </div>
-          <div class="card">
-            <h2>立项评分（含 🌍 出海维度）</h2>
-            <div class="radar-wrap">
-              <canvas id="radar" width="260" height="260"></canvas>
-              <div class="dims" id="dims"></div>
-            </div>
-          </div>
-          <div class="card">
-            <h2>形态诊断 · 终极杠杆设计</h2>
-            <p id="dLevel"></p>
-            <p id="dTarget"></p>
-            <p id="dUltimate" class="sub"></p>
-          </div>
-          <div class="card">
-            <h2>Agent 开发任务包预览</h2>
-            <pre class="pack" id="dPack">（评估后生成）</pre>
-          </div>
-        </div>
-      </main>
-    </div>
-  </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast"></div>
+
 <script>
-(function () {
-  var state = { tab: "l1", candidates: [], sTier: [], sel: null, mock: false, fltGlobal: false, fltS: false };
+let ITEMS = [];
+let CUR_FILTER = 'all';
+let SEL_ID = '';
 
-  function evalJsonOf(it) {
-    if (!it) return {};
-    var ev = it.eval || it;
-    var ej = ev.eval_json;
-    if (typeof ej === "string") { try { ej = JSON.parse(ej); } catch (e) { ej = {}; } }
-    if (ej && typeof ej === "object") return ej;
-    if (ev && ev.dimensions) return ev;
-    return {};
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.style.display = 'none', 2600);
+}
+
+function fmtMoney(v) {
+  const n = Number(v || 0);
+  if (n >= 10000) return '¥' + (n / 10000).toFixed(1) + '万';
+  return '¥' + Math.round(n);
+}
+
+function gradeClass(g) {
+  if (g === 'S') return 'b-s';
+  if (g === 'A') return 'b-a';
+  if (g === 'B') return 'b-b';
+  return 'b-c';
+}
+
+function isGlobal(it) {
+  const ev = it.eval || {};
+  const ej = ev.eval_json || {};
+  return ej.market_fit === 'global_ready' || ej.global_ready === true || String(ev.target_form || '').toLowerCase().includes('global');
+}
+
+function setFilter(f, btn) {
+  CUR_FILTER = f;
+  document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+  btn.classList.add('active');
+  renderList();
+}
+
+async function init() {
+  try {
+    const r = await fetch('/api/v1/admin/ai-saas/role-check', { credentials: 'same-origin' });
+    if (!r.ok) throw new Error('403');
+    const d = await r.json();
+    if (!d.is_ai_saas_admin) throw new Error('403');
+    document.getElementById('app').style.display = 'block';
+    await loadCandidates(false);
+  } catch (e) {
+    document.getElementById('gate403').style.display = 'grid';
   }
+}
 
-  function passesFilter(it) {
-    var ej = evalJsonOf(it);
-    var ev = it.eval || {};
-    if (state.fltGlobal) {
-      var ma = ej.market_attribution || ev.market_attribution;
-      if (ma !== "global_ready") return false;
-    }
-    if (state.fltS) {
-      var sc = Number(ev.total_score != null ? ev.total_score : ej.total_score);
-      var gr = ev.grade || ej.grade;
-      if (!(gr === "S" || sc >= 85)) return false;
+async function loadCandidates(mock) {
+  const r = await fetch(`/api/v1/admin/ai-saas/candidates?limit=60${mock ? '&mock=1' : ''}`, { credentials: 'same-origin' });
+  const d = await r.json();
+  if (!d.ok) { showToast('加载失败: ' + (d.error || '')); return; }
+  ITEMS = d.items || d.candidates || [];
+  updateKpis();
+  renderList();
+  if (ITEMS.length && !SEL_ID) selectItem(ITEMS[0].goods_id);
+  else if (SEL_ID) renderDetail();
+}
+
+function updateKpis() {
+  document.getElementById('kTotal').textContent = ITEMS.length;
+  document.getElementById('kS').textContent = ITEMS.filter(x => (x.eval && x.eval.grade) === 'S').length;
+  document.getElementById('kGlobal').textContent = ITEMS.filter(isGlobal).length;
+  const gmv = ITEMS.reduce((s, x) => s + Number(x.est_30d_gmv || 0), 0);
+  document.getElementById('kGmv').textContent = fmtMoney(gmv);
+}
+
+function renderList() {
+  const q = (document.getElementById('qInput').value || '').trim().toLowerCase();
+  const sortBy = document.getElementById('sortSel').value;
+  let arr = ITEMS.filter(it => {
+    if (CUR_FILTER === 'global' && !isGlobal(it)) return false;
+    if (CUR_FILTER === 's' && (it.eval?.grade !== 'S')) return false;
+    if (CUR_FILTER === 'uneval' && it.eval) return false;
+    if (q) {
+      const hay = `${it.title || ''} ${it.goods_id || ''} ${it.scene_l2 || ''} ${it.scene_l3 || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
     }
     return true;
-  }
-  var gate = document.getElementById("gate");
-  var app = document.getElementById("app");
-  var msgEl = document.getElementById("msg");
+  });
+  arr.sort((a, b) => {
+    if (sortBy === 'gmv') return Number(b.est_30d_gmv || 0) - Number(a.est_30d_gmv || 0);
+    if (sortBy === 'pay_days') return Number(b.sustained_pay_days || 0) - Number(a.sustained_pay_days || 0);
+    return Number(b.eval?.total_score || -1) - Number(a.eval?.total_score || -1);
+  });
+  const wrap = document.getElementById('listWrap');
+  wrap.innerHTML = arr.map(it => {
+    const ev = it.eval;
+    const g = ev ? ev.grade : '待评';
+    return `<div class="item-card ${it.goods_id === SEL_ID ? 'selected' : ''}" onclick="selectItem('${it.goods_id}')">
+      <div class="item-top">
+        <div class="item-title">${it.title || it.goods_id}</div>
+        <span class="badge ${ev ? gradeClass(g) : 'b-c'}">${ev ? g + ' · ' + ev.total_score : '待评估'}</span>
+      </div>
+      <div class="item-meta">
+        ${isGlobal(it) ? '<span class="badge b-global">🌍 出海</span>' : ''}
+        <span>30d GMV ${fmtMoney(it.est_30d_gmv)}</span>
+        <span>· 持续付费 ${it.sustained_pay_days || 0}天</span>
+        <span>· ¥${it.deal_price || 0}</span>
+      </div>
+    </div>`;
+  }).join('') || '<div style="text-align:center;color:var(--dim);padding:40px;">无匹配候选品</div>';
+}
 
-  function showMsg(text, ok) {
-    msgEl.className = "msg " + (ok ? "ok" : "err");
-    msgEl.textContent = text;
-    if (ok) setTimeout(function () { msgEl.textContent = ""; msgEl.className = ""; }, 3500);
-  }
+function selectItem(gid) {
+  SEL_ID = gid;
+  renderList();
+  renderDetail();
+}
 
-  function api(path, opts) {
-    opts = opts || {};
-    opts.credentials = "same-origin";
-    opts.headers = opts.headers || {};
-    if (opts.body && typeof opts.body === "object") {
-      opts.headers["Content-Type"] = "application/json";
-      opts.body = JSON.stringify(opts.body);
-    }
-    return fetch(path, opts).then(function (r) {
-      if (r.status === 403) throw new Error("403");
-      return r.json().then(function (j) { return { status: r.status, json: j }; });
-    });
-  }
-
-  function fmtItem(it) {
-    var ev = it.eval || {};
-    var ej = evalJsonOf(it);
-    var g = ev.grade ? '<span class="grade ' + ev.grade + '">' + ev.grade + "</span>" : "";
-    var ma = ej.market_attribution;
-    var mtag = "";
-    if (ma === "global_ready") mtag = '<span class="tag-global">🌍 推荐出海</span>';
-    else if (ma === "domestic_only" || ev.grade) mtag = '<span class="tag-domestic">仅国内参考</span>';
-    return (
-      mtag +
-      g +
-      '<div class="t">' +
-      (it.title || it.goods_id) +
-      '</div><div class="m">GMV30 ¥' +
-      (it.est_30d_gmv != null ? it.est_30d_gmv : "—") +
-      " · 付费天 " +
-      (it.sustained_pay_days || 0) +
-      " · 工具分 " +
-      (it.tool_potential_score || 0) +
-      "</div>"
-    );
-  }
-
-  function renderList() {
-    var ul = state.tab === "l1" ? document.getElementById("listL1") : document.getElementById("listS");
-    document.getElementById("listL1").classList.toggle("hidden", state.tab !== "l1");
-    document.getElementById("listS").classList.toggle("hidden", state.tab !== "s");
-    document.querySelectorAll(".tab").forEach(function (b) {
-      b.classList.toggle("on", b.getAttribute("data-tab") === state.tab);
-    });
-    var rows = (state.tab === "l1" ? state.candidates : state.sTier).filter(passesFilter);
-    ul.innerHTML = "";
-    if (!rows.length) {
-      ul.innerHTML = '<li class="item"><div class="m">无符合筛选条件的条目（可先评估或关闭筛选）</div></li>';
-      return;
-    }
-    rows.forEach(function (it) {
-      var li = document.createElement("li");
-      li.className = "item" + (state.sel && state.sel.goods_id === it.goods_id ? " on" : "");
-      li.innerHTML = fmtItem(it);
-      li.onclick = function () {
-        selectItem(it);
-      };
-      ul.appendChild(li);
-    });
-  }
-
-  function selectItem(it) {
-    state.sel = it;
-    renderList();
-    document.getElementById("emptyHint").classList.add("hidden");
-    document.getElementById("detail").classList.remove("hidden");
-    document.getElementById("dTitle").textContent = it.title || it.goods_id;
-    document.getElementById("dMeta").textContent =
-      "ID " +
-      it.goods_id +
-      " · ¥" +
-      (it.deal_price || "—") +
-      " · 30d增量 " +
-      (it.sum_delta_30d || 0);
-    var ev = evalJsonOf(it);
-    var dims = (ev && ev.dimensions) || {};
-    drawRadar(dims || {});
-    renderDims(dims || {}, it.eval || it);
-    var level = (it.eval && it.eval.current_level) || (ev && ev.current_level) || "—";
-    var target = (it.eval && it.eval.target_form) || (ev && ev.target_form) || "—";
-    var ult = (ev && ev.ultimate_design) || "";
-    document.getElementById("dLevel").textContent = "现状层级：" + level + " · 评级 " + ((it.eval && it.eval.grade) || ev && ev.grade || "—");
-    document.getElementById("dTarget").textContent = target;
-    document.getElementById("dUltimate").textContent = ult;
-    document.getElementById("dPack").textContent =
-      (it.eval && it.eval.agent_prompt) || "评估后生成任务包";
-    var gCard = document.getElementById("dGlobalCard");
-    var ma = ev.market_attribution;
-    if (ma === "global_ready") {
-      gCard.classList.remove("hidden");
-      document.getElementById("dGlobalTitle").textContent = "🌍 推荐出海 · Global Readiness";
-      document.getElementById("dGlobalMeta").textContent =
-        (ev.market_label_zh || "") +
-        " · 出海分 " +
-        (dims.global_readiness != null ? dims.global_readiness : "—") +
-        "/20 · " +
-        (ev.global_readiness_note || "");
-      document.getElementById("dGlobalEn").textContent = ev.global_positioning_en || "";
-      document.getElementById("dGlobalPrice").textContent = ev.overseas_pricing ? "定价：" + ev.overseas_pricing : "";
-      var hooksEl = document.getElementById("dGlobalHooks");
-      hooksEl.innerHTML = "";
-      (ev.tiktok_ig_hooks || []).forEach(function (h, idx) {
-        if (!h) return;
-        var p = document.createElement("p");
-        p.className = "hook";
-        p.textContent = (idx + 1) + ". " + h;
-        hooksEl.appendChild(p);
-      });
-    } else if (ma === "domestic_only") {
-      gCard.classList.remove("hidden");
-      document.getElementById("dGlobalTitle").textContent = "仅国内参考";
-      document.getElementById("dGlobalMeta").textContent = ev.global_readiness_note || "强本土限定，不建议出海。";
-      document.getElementById("dGlobalEn").textContent = "";
-      document.getElementById("dGlobalPrice").textContent = "";
-      document.getElementById("dGlobalHooks").innerHTML = "";
-    } else {
-      gCard.classList.add("hidden");
-    }
-  }
-
-  var DIM_LABELS = [
-    ["pay_willingness", "付费意愿", 20],
-    ["tool_feasibility", "工具化", 25],
-    ["agent_dev_difficulty", "Agent难度", 20],
-    ["xhs_note_reuse", "爆文复用", 15],
-    ["moat_repurchase", "蓝海复购", 20],
-    ["global_readiness", "🌍出海适配", 20],
+function renderDetail() {
+  const it = ITEMS.find(x => x.goods_id === SEL_ID);
+  if (!it) return;
+  const ev = it.eval || null;
+  const ej = (ev && ev.eval_json) || {};
+  const dims = ej.dimensions || ej.scores || {};
+  const dimRows = [
+    ['真实付费意愿', dims.pay_willingness ?? dims.demand ?? 0, 20],
+    ['SaaS / 工具化可行性', dims.tool_feasibility ?? dims.saas_feasibility ?? 0, 25],
+    ['AI Agent 开发友好度', dims.ai_dev_ease ?? dims.dev_difficulty ?? 0, 20],
+    ['小红书/TikTok 引流复用', dims.traffic_reuse ?? dims.marketing ?? 0, 15],
+    ['蓝海护城河与复购', dims.moat_retention ?? dims.moat ?? 0, 20],
   ];
 
-  function drawRadar(dims) {
-    var c = document.getElementById("radar");
-    var ctx = c.getContext("2d");
-    var w = c.width, h = c.height, cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.36;
-    ctx.clearRect(0, 0, w, h);
-    var n = DIM_LABELS.length;
-    for (var ring = 1; ring <= 4; ring++) {
-      ctx.strokeStyle = "#2d3a4d";
-      ctx.beginPath();
-      for (var i = 0; i < n; i++) {
-        var ang = (Math.PI * 2 * i) / n - Math.PI / 2;
-        var rr = (r * ring) / 4;
-        var x = cx + Math.cos(ang) * rr;
-        var y = cy + Math.sin(ang) * rr;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.stroke();
-    }
-    ctx.fillStyle = "rgba(91,159,212,.35)";
-    ctx.strokeStyle = "#5b9fd4";
-    ctx.beginPath();
-    for (var j = 0; j < n; j++) {
-      var ang2 = (Math.PI * 2 * j) / n - Math.PI / 2;
-      var key = DIM_LABELS[j][0];
-      var max = DIM_LABELS[j][2];
-      var val = Number(dims[key] || 0);
-      var ratio = Math.min(1, val / max);
-      var x2 = cx + Math.cos(ang2) * r * ratio;
-      var y2 = cy + Math.sin(ang2) * r * ratio;
-      if (j === 0) ctx.moveTo(x2, y2);
-      else ctx.lineTo(x2, y2);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
+  document.getElementById('detailWrap').innerHTML = `
+    <div class="detail-head">
+      <div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+          ${ev ? `<span class="badge ${gradeClass(ev.grade)}">${ev.grade} 级 · ${ev.total_score} 分</span>` : '<span class="badge b-c">尚未评估</span>'}
+          ${isGlobal(it) ? '<span class="badge b-global">🌍 推荐出海 (Next.js + LemonSqueezy)</span>' : ''}
+          <span style="font-size:12px;color:var(--dim);">${it.goods_id}</span>
+        </div>
+        <h2>${it.title || it.goods_id}</h2>
+      </div>
+      <div class="detail-actions">
+        <button class="btn btn-primary" onclick="evalOne('${it.goods_id}')">🤖 ${ev ? '重新评估' : '立即 AI 评估'}</button>
+        ${ev ? `<button class="btn btn-success" onclick="approveOne('${it.goods_id}')">✅ 批准立项</button>` : ''}
+        ${ev ? `<button class="btn" onclick="exportPack('${it.goods_id}')">📋 复制 Agent 开发包</button>` : ''}
+      </div>
+    </div>
 
-  function renderDims(dims, evRow) {
-    var el = document.getElementById("dims");
-    el.innerHTML = "";
-    DIM_LABELS.forEach(function (d) {
-      var div = document.createElement("div");
-      div.innerHTML = "<span>" + d[1] + "</span><span>" + (dims[d[0]] || 0) + " / " + d[2] + "</span>";
-      el.appendChild(div);
-    });
-    if (evRow.total_score != null) {
-      var t = document.createElement("div");
-      t.innerHTML = "<strong>总分</strong><strong>" + evRow.total_score + "</strong>";
-      el.appendChild(t);
-    }
-  }
+    <div class="grid-2">
+      <div class="box">
+        <h3>📊 真实市场验证数据</h3>
+        <div class="kv-list">
+          <div class="kv-item"><span>30 日估算 GMV</span><span>${fmtMoney(it.est_30d_gmv)}</span></div>
+          <div class="kv-item"><span>持续付费天数 (近30d)</span><span>${it.sustained_pay_days || 0} 天</span></div>
+          <div class="kv-item"><span>当前售价 / 总销</span><span>¥${it.deal_price || 0} / ${it.sold_num || 0} 单</span></div>
+          <div class="kv-item"><span>同款竞争店数</span><span>${it.same_style_store_n ?? '-'} 家</span></div>
+          <div class="kv-item"><span>近 48h 关联爆文</span><span>${it.hot_note_48h_n ?? 0} 篇</span></div>
+        </div>
+      </div>
 
-  function loadCandidates() {
-    var q = state.mock ? "?mock=1" : "";
-    return api("/api/v1/admin/ai-saas/candidates" + q).then(function (res) {
-      if (!res.json.ok) throw new Error(res.json.error || "加载失败");
-      state.candidates = res.json.candidates || [];
-      state.sTier = res.json.s_tier || [];
-      state.mock = !!res.json.mock;
-      renderList();
-      if (state.sel) {
-        var gid = state.sel.goods_id;
-        var found = state.candidates.find(function (x) { return x.goods_id === gid; });
-        if (found) selectItem(found);
-      }
-    });
-  }
+      <div class="box">
+        <h3>🎯 6 维 AI 立项评分</h3>
+        ${ev ? dimRows.map(([k, v, max]) => `
+          <div class="score-row">
+            <div class="score-row-top"><span>${k}</span><span>${v} / ${max}</span></div>
+            <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, (v/max)*100)}%"></div></div>
+          </div>
+        `).join('') : '<div style="color:var(--dim);font-size:13px;padding:24px 0;">点击右上角「🤖 立即 AI 评估」生成 6 维立项打分与出海终极形态设计</div>'}
+      </div>
+    </div>
 
-  function boot() {
-    api("/api/v1/admin/ai-saas/role-check")
-      .then(function (res) {
-        if (!res.json.is_ai_saas_admin) {
-          gate.classList.remove("hidden");
-          return;
-        }
-        app.classList.remove("hidden");
-        return loadCandidates().then(function () {
-          var sp = new URLSearchParams(location.search || "");
-          var gid = sp.get("goods_id");
-          if (!gid) return;
-          var hit = state.candidates.find(function (x) { return x.goods_id === gid; });
-          if (hit) selectItem(hit);
-        });
-      })
-      .catch(function (e) {
-        if (String(e.message) === "403") gate.classList.remove("hidden");
-        else showMsg(e.message || "初始化失败", false);
-      });
-  }
+    ${ev ? `
+      <div class="box" style="margin-top:14px;">
+        <h3>🚀 终极高杠杆形态与出海策略</h3>
+        <div class="kv-list">
+          <div class="kv-item"><span>当前形态 → 终极形态</span><span>${ev.current_level || '-'} → ${ev.target_form || ej.ultimate_form || '-'}</span></div>
+          <div class="kv-item"><span>海外英文定位</span><span>${ej.english_positioning || ej.global_positioning || '-'}</span></div>
+          <div class="kv-item"><span>建议美元定价</span><span>${ej.overseas_pricing || '$9.9 - $19.9 (LemonSqueezy)'}</span></div>
+          <div class="kv-item"><span>AI 独立开发周期</span><span>${ej.mvp_days || '1-3 天 (Next.js + Tailwind + Vercel)'}</span></div>
+        </div>
+        ${ej.summary || ej.reasoning ? `<div class="pre-box">${ej.summary || ej.reasoning}</div>` : ''}
+      </div>
+    ` : ''}
 
-  document.getElementById("btnRefresh").onclick = function () {
-    loadCandidates().then(function () { showMsg("已刷新", true); }).catch(function (e) { showMsg(e.message, false); });
-  };
-  document.getElementById("btnEval").onclick = function () {
-    if (!state.sel) return showMsg("请先选择商品", false);
-    document.getElementById("btnEval").disabled = true;
-    api("/api/v1/admin/ai-saas/evaluate", {
-      method: "POST",
-      body: { goods_id: state.sel.goods_id, mock: state.mock },
-    })
-      .then(function (res) {
-        if (!res.json.ok) throw new Error(res.json.detail || res.json.error || "评估失败");
-        showMsg("评估完成" + (res.json.mock ? "（mock）" : ""), true);
-        return loadCandidates();
-      })
-      .catch(function (e) { showMsg(e.message, false); })
-      .finally(function () { document.getElementById("btnEval").disabled = false; });
-  };
-  document.getElementById("btnApprove").onclick = function () {
-    if (!state.sel) return showMsg("请先选择商品", false);
-    api("/api/v1/admin/ai-saas/approve", {
-      method: "POST",
-      body: { goods_id: state.sel.goods_id, status: "approved" },
-    })
-      .then(function (res) {
-        if (!res.json.ok) throw new Error("批准失败");
-        showMsg("已批准立项", true);
-        return loadCandidates();
-      })
-      .catch(function (e) { showMsg(e.message, false); });
-  };
-  document.getElementById("btnCopy").onclick = function () {
-    if (!state.sel) return showMsg("请先选择商品", false);
-    api("/api/v1/admin/ai-saas/export-pack", {
-      method: "POST",
-      body: { goods_id: state.sel.goods_id },
-    })
-      .then(function (res) {
-        if (!res.json.ok) throw new Error(res.json.detail || res.json.error || "导出失败");
-        var t = res.json.pack || res.json.pack_full || "";
-        var files = res.json.files || {};
-        if (files["03_AI_Agent一键开发提示词.md"]) t = files["03_AI_Agent一键开发提示词.md"];
-        if (navigator.clipboard) {
-          return navigator.clipboard.writeText(t).then(function () {
-            showMsg("已复制 03_AI_Agent一键开发提示词.md", true);
-          });
-        }
-        showMsg("请手动复制下方任务包", true);
-        document.getElementById("dPack").textContent = t;
-      })
-      .catch(function (e) { showMsg(e.message, false); });
-  };
-  document.querySelectorAll(".tab").forEach(function (b) {
-    b.onclick = function () {
-      state.tab = b.getAttribute("data-tab");
-      renderList();
-    };
+    <div id="packBox"></div>
+  `;
+}
+
+async function evalOne(gid) {
+  showToast('正在调用大模型进行 6 维立项评估...');
+  const r = await fetch('/api/v1/admin/ai-saas/evaluate', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ goods_id: gid, force: true })
   });
-  document.getElementById("fltGlobal").onclick = function () {
-    state.fltGlobal = !state.fltGlobal;
-    document.getElementById("fltGlobal").classList.toggle("on", state.fltGlobal);
-    renderList();
-  };
-  document.getElementById("fltS").onclick = function () {
-    state.fltS = !state.fltS;
-    document.getElementById("fltS").classList.toggle("on", state.fltS);
-    renderList();
-  };
-  boot();
-})();
+  const d = await r.json();
+  if (!d.ok) { showToast('评估失败: ' + (d.error || '')); return; }
+  showToast('AI 立项评估完成！');
+  await loadCandidates(false);
+}
+
+async function batchEvalTop(n) {
+  showToast(`正在批量评估 Top ${n} 候选爆品...`);
+  const r = await fetch('/api/v1/admin/ai-saas/evaluate', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ top_n: n })
+  });
+  const d = await r.json();
+  showToast(`批量评估完成 (${(d.evaluated || []).length} 款)`);
+  await loadCandidates(false);
+}
+
+async function approveOne(gid) {
+  const r = await fetch('/api/v1/admin/ai-saas/approve', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ goods_id: gid, status: 'approved' })
+  });
+  const d = await r.json();
+  showToast(d.ok ? '✅ 已批准立项！' : '操作失败');
+}
+
+async function exportPack(gid) {
+  showToast('正在生成 AI Agent 一键开发任务包...');
+  const r = await fetch('/api/v1/admin/ai-saas/export-pack', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ goods_id: gid })
+  });
+  const d = await r.json();
+  if (!d.ok) { showToast('生成失败'); return; }
+  const txt = d.agent_prompt || d.markdown || JSON.stringify(d, null, 2);
+  try { await navigator.clipboard.writeText(txt); showToast('📋 已复制 AI Agent 开发任务包到剪贴板！'); } catch(e) {}
+  document.getElementById('packBox').innerHTML = `<div class="box" style="margin-top:14px;"><h3>📋 AI Agent 一键开发任务包（已复制到剪贴板）</h3><div class="pre-box">${txt.replace(/</g, '&lt;')}</div></div>`;
+}
+
+init();
 </script>
 </body>
 </html>
