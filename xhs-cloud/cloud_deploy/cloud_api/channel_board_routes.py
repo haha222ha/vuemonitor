@@ -2891,6 +2891,150 @@ def channel_ops_role_api(request: Request):
     )
 
 
+_NOTES_BOARD_CACHE: dict[str, Any] = {"path": "", "mtime": 0.0, "items": [], "facets": {}, "generated_at": ""}
+
+
+def _load_notes_board_cached(root: str) -> tuple[list[dict], dict, str]:
+    man_fp = os.path.join(root, "shards", "manifest.json")
+    st = os.stat(man_fp)
+    if (
+        _NOTES_BOARD_CACHE["path"] == man_fp
+        and _NOTES_BOARD_CACHE["mtime"] == st.st_mtime
+        and _NOTES_BOARD_CACHE["items"]
+    ):
+        return _NOTES_BOARD_CACHE["items"], _NOTES_BOARD_CACHE["facets"], _NOTES_BOARD_CACHE["generated_at"]
+    with open(man_fp, "r", encoding="utf-8") as f:
+        man = json.load(f) or {}
+    items: list[dict] = []
+    for name in man.get("shards") or []:
+        sfp = os.path.join(root, "shards", os.path.basename(str(name)))
+        if not os.path.isfile(sfp):
+            continue
+        with open(sfp, "r", encoding="utf-8") as sf:
+            part = json.load(sf)
+        if isinstance(part, list):
+            items.extend(part)
+        elif isinstance(part, dict) and isinstance(part.get("items"), list):
+            items.extend(part["items"])
+    facets = man.get("facets") or {}
+    gen_at = str(man.get("generated_at") or man.get("exported_at") or "")
+    _NOTES_BOARD_CACHE.update({"path": man_fp, "mtime": st.st_mtime, "items": items, "facets": facets, "generated_at": gen_at})
+    return items, facets, gen_at
+
+
+@router.get("/api/v1/notes-board")
+@router.get("/channel/api/v1/notes-board")
+def channel_notes_board_paginated_api(
+    request: Request,
+    q: str = "",
+    scene_l2: str = "",
+    note_type: str = "",
+    time_win: str = "",
+    preset: str = "",
+    liked_min: int = 0,
+    sort: str = "liked",
+    sort_dir: str = "desc",
+    page: int = 1,
+    page_size: int = 50,
+):
+    """爆款笔记后端分页接口：每次仅返回当前页 50 条（~25KB），国内弱网秒开且防全量拖库。"""
+    if not _cookie_ok(request):
+        raise HTTPException(status_code=401, detail="未登录")
+    root = os.path.join(_note_boards_root(), "latest")
+    man_fp = os.path.join(root, "shards", "manifest.json")
+    if not os.path.isfile(man_fp):
+        raise HTTPException(status_code=404, detail="note board not uploaded")
+    all_items, facets, gen_at = _load_notes_board_cached(root)
+    q_low = (q or "").strip().lower()
+    sc_l2 = (scene_l2 or "").strip()
+    nt = (note_type or "").strip()
+    tw = (time_win or "").strip().lower()
+    pr = (preset or "").strip().lower()
+    lmin = int(liked_min or 0)
+    now_ts = time.time()
+    cut_sec = 0
+    if tw in ("24h", "1d"):
+        cut_sec = 86400
+    elif tw in ("48h", "2d") or pr == "48h":
+        cut_sec = 2 * 86400
+    elif tw in ("7d",):
+        cut_sec = 7 * 86400
+    cut_iso = (datetime.now(timezone.utc) - timedelta(seconds=cut_sec)).strftime("%Y-%m-%d %H:%M:%S") if cut_sec else ""
+
+    filtered: list[dict] = []
+    for it in all_items:
+        if sc_l2 and ((it.get("scene_l2") or "").strip() or "未分类") != sc_l2:
+            continue
+        if nt and (it.get("type") or "").strip() != nt:
+            continue
+        if cut_iso:
+            ct = str(it.get("create_time_iso") or it.get("create_time") or "")
+            if not ct or ct < cut_iso:
+                continue
+        if lmin > 0 and int(it.get("liked_count") or 0) < lmin:
+            continue
+        if pr == "high_collect" and int(it.get("collected_count") or 0) < 20:
+            continue
+        if pr == "liked50" and int(it.get("liked_count") or 0) < 50:
+            continue
+        if pr == "hot_cmt" and int(it.get("comments_count") or 0) < 10:
+            continue
+        if pr == "high_er":
+            vw = int(it.get("view_count") or 0)
+            eng = int(it.get("liked_count") or 0) + int(it.get("collected_count") or 0) + int(it.get("comments_count") or 0)
+            if vw < 100 or (eng * 100.0 / vw) < 5.0:
+                continue
+        if q_low:
+            blob = " ".join(
+                str(it.get(k) or "") for k in ("title", "desc", "nickname", "store_name", "note_id", "scene_l2", "scene_l3")
+            ).lower()
+            if q_low not in blob:
+                continue
+        filtered.append(it)
+
+    sort_map = {
+        "liked": lambda x: int(x.get("liked_count") or 0),
+        "d_liked": lambda x: int(x.get("d_liked") or 0),
+        "collected": lambda x: int(x.get("collected_count") or 0),
+        "d_collected": lambda x: int(x.get("d_collected") or 0),
+        "comments": lambda x: int(x.get("comments_count") or 0),
+        "d_comments": lambda x: int(x.get("d_comments") or 0),
+        "share": lambda x: int(x.get("share_count") or 0),
+        "view": lambda x: int(x.get("view_count") or 0),
+        "create_time": lambda x: str(x.get("create_time_iso") or x.get("create_time") or ""),
+    }
+    key_fn = sort_map.get(sort or "liked", sort_map["liked"])
+    filtered.sort(key=key_fn, reverse=(sort_dir != "asc"))
+
+    p = max(1, int(page or 1))
+    ps = max(10, min(100, int(page_size or 50)))
+    total = len(filtered)
+    pages = max(1, (total + ps - 1) // ps)
+    if p > pages:
+        p = pages
+    start = (p - 1) * ps
+    page_items = filtered[start : start + ps]
+    if not _has_pro_access(request):
+        page_items = [
+            {k: v for k, v in row.items() if k not in ("related_sku_ids", "related_goods")}
+            for row in page_items
+        ]
+    return JSONResponse(
+        {
+            "ok": True,
+            "total": total,
+            "all_total": len(all_items),
+            "page": p,
+            "pages": pages,
+            "page_size": ps,
+            "facets": facets,
+            "generated_at": gen_at,
+            "items": page_items,
+        },
+        headers={**_NO_STORE, "X-Channel-Board": "1"},
+    )
+
+
 _HOT_SKUS_CACHE: dict[str, Any] = {"path": "", "mtime": 0.0, "raw": None, "scenes": []}
 
 
