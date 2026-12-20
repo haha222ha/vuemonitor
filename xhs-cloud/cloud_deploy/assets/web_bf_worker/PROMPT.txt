@@ -2,8 +2,18 @@
 
 【今日必做·2026-12-20·Mac 爆发店店铺串行 + Web详情第二轨】
 主电脑 Windows 已把库内今日增量 Top **200** 店写入备份库 `web_shop_queue`（source=`store_surge_1d`）。**必须在 Mac 执行**店铺列表串行；Windows 热库机已跳过该 source，不与 Mac 抢店。
-前置：工作区须为**整仓最新**（能搜到 `tools/web_bf_mac_shop_list_round.py`、`tools/web_bf_store_surge_web.py`、`xhs_web_shop_queue.py`）。若只有旧全量 zip → git pull 主仓或重下 `worker-pack-full.zip?v=surge1220`。
-S0) 保留已有 `local_sync.env`（Sync-Key 勿乱改）。须能连 **备份库 PG** `xhs_monitor_archive`（与平时 web_shop_queue 相同；不是连热库写）。
+前置：须含店铺串行依赖（`xhs_pg_adapter.py`、`xhs_pg_config.py`、`xhs_daemon_scheduler.py`、`xhs_web_hybrid_shop_collector.py`、`xhs_web_shop_write.py`）。旧 surge1220 全量包缺这几份 → **重下** `worker-pack-full.zip?v=surge1221` 或 git pull 主仓。
+S0) `local_sync.env` 保留 Sync-Key。另加 **备份库 PG**（`web_shop_queue` 在 `xhs_monitor_archive`，库在主电脑 Windows，Mac 用局域网 host，禁止 127.0.0.1）：
+   XHS_DB_BACKEND=postgres
+   XHS_PG_HOST=<主电脑局域网IP>
+   XHS_PG_PORT=5432
+   XHS_PG_USER=<向主电脑索要>
+   XHS_PG_PASSWORD=<向主电脑索要，勿进git>
+   XHS_PG_DATABASE=xhs_monitor
+   XHS_CUSTOM_PG_DATABASE=xhs_monitor_archive
+   验收：python3 -c "from xhs_pg_adapter import connect_custom_pg; c=connect_custom_pg(); print('archive_ok')"
+   python3 -c "from xhs_web_shop_queue import queue_stats; print(queue_stats())"
+S0b) 主电脑须在 PostgreSQL `pg_hba.conf` 放行 Mac 局域网 IP；`listen_addresses` 含 `*` 或内网；防火墙开 5432。
 S1) 终端 A · 店铺串行（一轮只采 1 店，只吃 store_surge_1d）：
    export XHS_PROXY_MODE=leaf XHS_LEAF_POOL_SIZE=1
    export XHS_WEB_SHOP_HANG_CONCURRENCY=1
