@@ -2704,6 +2704,16 @@ def web_bf_worker_land():
     return FileResponse(path, media_type="text/html; charset=utf-8")
 
 
+@app.head("/web-bf/worker")
+@app.head("/web-bf/worker/")
+def web_bf_worker_land_head():
+    """health / curl -I 验收用（与 GET 同存在性）。"""
+    path = _web_bf_worker_asset("index.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="worker_land_missing")
+    return Response(status_code=200, headers={"Content-Type": "text/html; charset=utf-8"})
+
+
 @app.get("/web-bf/worker-pack.zip")
 def web_bf_worker_pack_zip():
     """公开下载从机薄包（仅 HANDOFF/env 模板/脚本，无 Sync-Key/Cookie）。"""
