@@ -2417,6 +2417,17 @@ class WebBfLapSeedBody(BaseModel):
     note: str = ""
 
 
+@app.get("/api/v1/sync/web-bf-worker-profile")
+def sync_web_bf_worker_profile(_: None = Depends(verify_sync_key)):
+    """Mac 从机拉取备份库 PG 等环境（不下发落地页；云机维护 worker_profile.json）。"""
+    from cloud_deploy.cloud_api import web_bf_worker_profile as prof
+
+    data = prof.load_worker_profile()
+    if not data.get("ok"):
+        raise HTTPException(status_code=503, detail=data)
+    return data
+
+
 @app.get("/api/v1/sync/web-bf-status")
 @app.get("/api/v1/sync/web-bf-queue")
 def sync_web_bf_status(_: None = Depends(verify_sync_key)):

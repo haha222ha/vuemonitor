@@ -1,0 +1,10 @@
+{
+  "pg_host": "主电脑局域网IP或VPN内网IP",
+  "pg_port": 5432,
+  "pg_user": "postgres",
+  "pg_password": "与主电脑 crawl_data/portable_paths.env 一致",
+  "pg_database": "xhs_monitor",
+  "custom_pg_database": "xhs_monitor_archive",
+  "prefer_modes": "board_refresh,p05_shop_probe,hot_note_priority",
+  "shop_prefer_sources": "pipeline_p1,pipeline_top30,store_surge_1d"
+}
