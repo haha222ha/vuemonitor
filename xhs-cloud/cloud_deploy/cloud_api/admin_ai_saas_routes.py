@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from cloud_deploy.cloud_api import database as db
 from cloud_deploy.cloud_api.auth import resolve_member_token, user_from_token
-from cloud_deploy.cloud_api.channel_board_routes import _ops_cookie_ok
+from cloud_deploy.cloud_api.channel_board_routes import _ops_cookie_ok, _is_ops_or_admin
 from cloud_deploy.cloud_api import admin_ai_saas_service as svc
 
 router = APIRouter(tags=["admin-ai-saas"])
@@ -20,30 +20,34 @@ _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 def _member_role(user_id: int) -> str:
     profile = db.get_member_profile(user_id) or {}
+    if profile.get("is_admin"):
+        return "admin"
+    uname = str(profile.get("username") or "").strip().lower()
+    if uname == "admin":
+        return "admin"
     role = str(profile.get("role") or "").strip().lower()
-    if role:
+    if role in ("admin", "ops", "superadmin"):
         return role
     plan = str(profile.get("plan_code") or "").strip().lower()
     if plan in ("admin", "ops"):
         return plan
-    uname = str(profile.get("username") or "").strip().lower()
-    if uname == "admin":
-        return "admin"
-    if profile.get("is_admin") or plan == "admin":
-        return "admin"
     return role or plan
 
 
 def is_ai_saas_admin_request(request: Request) -> bool:
-    if _ops_cookie_ok(request):
+    if _ops_cookie_ok(request) or _is_ops_or_admin(request):
         return True
     token = resolve_member_token(None, request)
     if not token:
         return False
     try:
         user = user_from_token(token)
+        if str(user.get("role") or "").strip().lower() in ("admin", "ops", "superadmin"):
+            return True
+        if str(user.get("username") or "").strip().lower() == "admin":
+            return True
         role = _member_role(int(user["id"]))
-        return role in ("admin", "ops")
+        return role in ("admin", "ops", "superadmin")
     except Exception:
         return False
 
