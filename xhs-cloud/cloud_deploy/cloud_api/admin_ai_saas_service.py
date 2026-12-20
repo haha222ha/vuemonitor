@@ -458,6 +458,12 @@ def _mock_eval_json(snap: dict) -> dict[str, Any]:
         "global_readiness_note": "全球通用人性痛点，可英文 SEO + 短视频引流。",
         "global_positioning_en": "Instant AI personality & aesthetics toolkit for creators — quiz results worth sharing on TikTok & IG.",
         "overseas_pricing": "$4.99 per report · $14.99/mo lite sub · $19.99 lifetime intro bundle",
+        "country_monetization_plan": {
+            "primary_market": "🇺🇸 欧美（美/英/加/澳）",
+            "pricing_by_region": "🇺🇸 $4.99-$19.99 按次/买断 | 🇭🇰🇹🇼 NT$150-690 | 🇯🇵 ¥800-2,500 | 🇸🇬 东南亚免费+AdSense",
+            "payment_rail": "LemonSqueezy / Paddle (MoR 代扣税，信用卡+Apple Pay+PayPal)",
+            "acquisition_channels": "TikTok 短视频 + Reddit 垂类社区 + Pinterest + Google SEO（二期用 next-intl 切繁体打台湾 Threads / 日文打日本 X）",
+        },
         "tiktok_ig_hooks": [
             "POV: You finally understand your aesthetic in 60 seconds — link in bio.",
             "This free quiz roasted my style然后给了改妆清单… paid unlock = full PDF.",
@@ -495,9 +501,10 @@ global_readiness_note: 一句话说明归属判断
 当 market_attribution=global_ready 时还必须输出：
 global_positioning_en: 英文产品定位与卖点（适配 TikTok/Instagram/Pinterest/Google SEO）
 overseas_pricing: 海外定价策略（示例 $4.99 按次 / $9.99–$19.99 买断或轻订阅）
+country_monetization_plan: 对象 {primary_market, pricing_by_region, payment_rail, acquisition_channels}，按 🇺🇸欧美($4.99-29.99/LemonSqueezy/TikTok+Reddit+SEO) / 🇯🇵🇰🇷日韩(¥500-3000/高颜值诊断/IG+X) / 🇭🇰🇹🇼港澳台(NT$150-690/Threads+IG) / 🇸🇬东南亚(免费+AdSense) 给出最适合本品的首选切入国家与变现路径
 tiktok_ig_hooks: 恰好 3 条英文或中英混搭短视频引流脚本
 
-当 market_attribution=domestic_only 时：不要输出 global_positioning_en / overseas_pricing / tiktok_ig_hooks（可省略或空）。"""
+当 market_attribution=domestic_only 时：不要输出 global_positioning_en / overseas_pricing / country_monetization_plan / tiktok_ig_hooks（可省略或空）。"""
 
 
 def _normalize_eval_parsed(parsed: dict[str, Any], snap: dict | None = None) -> dict[str, Any]:
@@ -551,6 +558,10 @@ OVERSEAS_GOLDEN_STACK_SPEC = """## 海外轻工具黄金开发技术栈（写死
 - **数据与登录**：Supabase（Postgres + Google OAuth，按功能需要启用）
 - **海外收款**：LemonSqueezy 或 Paddle（MoR 代理收单；Webhook 验签后解锁权益；支持按次付费与买断）
 - **部署与 SEO**：Vercel 一键部署 + 完整 OpenGraph / Sitemap / Meta SEO
+- **分国家变现落地策略**：
+  - **第 1 站（🇺🇸 欧美英文主站）**：LemonSqueezy / Paddle 按次 `$4.99-$14.99` 或买断 `$19.99`，主攻 TikTok + Reddit + Pinterest + Google SEO
+  - **第 2 站（复制放大）**：`next-intl` 一键扩展繁体中文（打台湾 Threads / IG，`NT$150-690`）与日文（打日本 X / IG，`¥800-2,500`）
+  - **东南亚走量**：免费工具页 + Google AdSense 广告变现
 - **交付标准**：Cursor / Antigravity **1～3 天**内可独立跑通完整 MVP：
   - 营销 Landing Page
   - 核心工具交互页（输入 → AI 生成 → 预览）

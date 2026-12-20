@@ -447,8 +447,11 @@ function renderDetail() {
         <h3>🚀 终极高杠杆形态与出海策略</h3>
         <div class="kv-list">
           <div class="kv-item"><span>当前形态 → 终极形态</span><span>${ev.current_level || '-'} → ${ev.target_form || ej.ultimate_form || '-'}</span></div>
-          <div class="kv-item"><span>海外英文定位</span><span>${ej.english_positioning || ej.global_positioning || '-'}</span></div>
-          <div class="kv-item"><span>建议美元定价</span><span>${ej.overseas_pricing || '$9.9 - $19.9 (LemonSqueezy)'}</span></div>
+          <div class="kv-item"><span>海外英文定位</span><span>${ej.global_positioning_en || ej.english_positioning || ej.global_positioning || '-'}</span></div>
+          <div class="kv-item"><span>建议美元定价</span><span>${ej.overseas_pricing || '$4.99 - $19.99 (LemonSqueezy)'}</span></div>
+          <div class="kv-item"><span>首选切入国家/地区</span><span>${ej.country_monetization_plan?.primary_market || '🇺🇸 欧美主站 → 🇭🇰🇹🇼 / 🇯🇵 复制'}</span></div>
+          <div class="kv-item"><span>分地区定价与收款</span><span>${ej.country_monetization_plan?.pricing_by_region || '-'}</span></div>
+          <div class="kv-item"><span>首选获客渠道</span><span>${ej.country_monetization_plan?.acquisition_channels || 'TikTok + Reddit + Pinterest + SEO'}</span></div>
           <div class="kv-item"><span>AI 独立开发周期</span><span>${ej.mvp_days || '1-3 天 (Next.js + Tailwind + Vercel)'}</span></div>
         </div>
         ${ej.summary || ej.reasoning ? `<div class="pre-box">${ej.summary || ej.reasoning}</div>` : ''}
