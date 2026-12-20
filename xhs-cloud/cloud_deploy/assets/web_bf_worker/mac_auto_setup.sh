@@ -4,7 +4,7 @@
 #   curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash -s -- "你的Sync-Key"
 set -euo pipefail
 
-FULL_ZIP_URL="${XHS_WEB_BF_FULL_ZIP_URL:-https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=auto1222}"
+FULL_ZIP_URL="${XHS_WEB_BF_FULL_ZIP_URL:-https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=auto1223}"
 INSTALL_ROOT="${XHS_WEB_BF_INSTALL_ROOT:-$HOME/xhs-web-bf-worker}"
 SYNC_KEY="${1:-${XHS_CLOUD_SYNC_KEY:-}}"
 
