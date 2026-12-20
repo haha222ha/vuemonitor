@@ -2928,6 +2928,7 @@ def channel_notes_board_paginated_api(
     request: Request,
     q: str = "",
     scene_l2: str = "",
+    fans_band: str = "",
     note_type: str = "",
     time_win: str = "",
     preset: str = "",
@@ -2947,6 +2948,7 @@ def channel_notes_board_paginated_api(
     all_items, facets, gen_at = _load_notes_board_cached(root)
     q_low = (q or "").strip().lower()
     sc_l2 = (scene_l2 or "").strip()
+    fb = (fans_band or "").strip().lower()
     nt = (note_type or "").strip()
     tw = (time_win or "").strip().lower()
     pr = (preset or "").strip().lower()
@@ -2963,8 +2965,23 @@ def channel_notes_board_paginated_api(
 
     filtered: list[dict] = []
     for it in all_items:
-        if sc_l2 and ((it.get("scene_l2") or "").strip() or "未分类") != sc_l2:
-            continue
+        if sc_l2:
+            cur_sc = (it.get("scene_l2") or "").strip() or "未分类"
+            if sc_l2 == "__none__":
+                if cur_sc != "未分类":
+                    continue
+            elif cur_sc != sc_l2:
+                continue
+        if fb:
+            fv = int(it.get("store_fans") or it.get("fans_count") or 0)
+            if fb == "le500" and not (0 < fv <= 500):
+                continue
+            if fb == "le1000" and not (0 < fv <= 1000):
+                continue
+            if fb == "le5000" and not (0 < fv <= 5000):
+                continue
+            if fb == "gt5000" and fv <= 5000:
+                continue
         if nt and (it.get("type") or "").strip() != nt:
             continue
         if cut_iso:
