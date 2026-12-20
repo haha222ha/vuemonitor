@@ -1,33 +1,57 @@
-【Mac 本地化自主定时采集·09:30/18:00·2026-12-20】你是 Mac 从机执行官。Windows 不再实时派 P0 单；重点清单走云端 GET /api/v1/sync/priority-sku-list。你负责：① 安装 09:30 与 18:00 定时 P0 本地采；② 保持 claim worker 领 board_refresh_mac / p05_shop_probe。禁止问 A/B/C；禁止连热库；禁止 workers>3；禁止多 IP；禁止要 Web Cookie；禁止密钥进 git；禁止打开 cursor.com 深链。落地页：https://channel.xhs365.cn/web-bf/worker
+【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库主库写、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
 
-【写死目标】
-1) launchd 每天 09:30、18:00 跑 tools/web_bf_mac_local_p0_run.py
-2) 脚本启动先 GET /api/v1/sync/priority-sku-list?list_name=hot_note_skus 覆盖本地缓存；网络失败用 crawl_data/priority_list_cache/hot_note_skus.txt 继续，绝不中断
-3) 1×3 采完清单 → zip 上传 POST /api/v1/sync/web-bf-result-upload；batch_id=mac-local-p0-YYYYMMDD-HHMM；manifest.queue_mode=hot_note_priority
-4) 并行保留 web_bf_claim_worker（prefer=board_refresh_mac,p05_shop_probe），与定时 P0 不抢 prefer
+【今日必做·2026-12-20·Mac 爆发店店铺串行 + Web详情第二轨】
+主电脑 Windows 已把库内今日增量 Top **200** 店写入备份库 `web_shop_queue`（source=`store_surge_1d`）。**必须在 Mac 执行**店铺列表串行；Windows 热库机已跳过该 source，不与 Mac 抢店。
+前置：工作区须为**整仓最新**（能搜到 `tools/web_bf_mac_shop_list_round.py`、`tools/web_bf_store_surge_web.py`、`xhs_web_shop_queue.py`）。若只有旧全量 zip → git pull 主仓或重下 `worker-pack-full.zip?v=surge1220`。
+S0) 保留已有 `local_sync.env`（Sync-Key 勿乱改）。须能连 **备份库 PG** `xhs_monitor_archive`（与平时 web_shop_queue 相同；不是连热库写）。
+S1) 终端 A · 店铺串行（一轮只采 1 店，只吃 store_surge_1d）：
+   export XHS_PROXY_MODE=leaf XHS_LEAF_POOL_SIZE=1
+   export XHS_WEB_SHOP_HANG_CONCURRENCY=1
+   export XHS_WEB_SHOP_ONLY_PREFER_SOURCES=1
+   export XHS_WEB_SHOP_PREFER_SOURCES=store_surge_1d
+   cd <仓库根目录>
+   python3 -u tools/web_bf_mac_shop_list_round.py --loop --sleep 45
+S2) 终端 B · 商品 Web 详情（已有 LaunchAgent 可不动；未挂则开）：
+   export XHS_WEB_BF_PREFER_MODES=board_refresh,p05_shop_probe,hot_note_priority
+   python3 -u tools/web_bf_claim_worker.py --loop --sleep 30
+   店列表采完后脚本会自动把店内 SKU 投云 `board_refresh` 小批，由本终端 claim 采详情 zip 回传。
+S3) **禁止**在 Mac 再跑 `enqueue_store_surge_web_daily.py`（主电脑已入队）。**禁止**在 Windows 热库机冒充 Mac claim/跑店铺串行。
+S4) 验收（Agent 自己跑并回报）：
+   python3 -c "from xhs_web_shop_queue import queue_stats; print(queue_stats())"
+   → `pending` 中 store_surge 应在减少、`done` 增加；云队列可见 note 含 `store_surge_shop_done` 的 board_refresh 批。
+S5) 回报：hostname、worker_id、shop_queue stats 摘要、claim_worker 是否在跑、是否已采到至少 1 店并成功投详情批。勿写 Sync-Key。
 
-【强制步骤 · 跳步否决】
-T0) 全量仓：存在 tools/web_bf_mac_local_p0_run.py、tools/web_bf_claim_worker.py、tools/web_bf_mac_local_p0_install_launchd.sh。缺则下：
-   https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=maclocal1220
+【兜底·杀进程丢 ID 续采】若刚被 --install-hang 杀掉旧进程、或大批卡在「已领取无载荷」：
+R0) 立刻停掉旧挂机（LaunchAgent/launchctl/正在跑的 claim_worker --loop），禁止再对旧批打 web-bf-heartbeat。
+R1) 下载全量包 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211 并解压，用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件。
+R2) 自检：脚本内必须有 web-bf-heartbeat、web_bf_worker_ckpt、web-bf-resume；没有则重下包。
+R3) python3 tools/web_bf_worker_bootstrap.py --install-hang --once ，再挂 --loop / LaunchAgent。
+R4) 应能 claim 到上表两批之一（或 resume 同 worker）。claim 后必须立刻有 ckpt。
+R5) 回报：是否已停旧心跳、包版本、claimed batch_id、ckpt、是否在采。勿写 Sync-Key。
 
-T1) local_sync.env（Sync-Key 勿改乱）：
-   XHS_CLOUD_API_URL=https://channel.xhs365.cn
-   XHS_CLOUD_SYNC_KEY=<已有>
-   XHS_WEB_BF_WORKER_ID=web-bf-<主机名>
-   XHS_PROXY_MODE=leaf
-   XHS_LEAF_POOL_SIZE=1
-   XHS_WEB_STORE_BF_WORKERS=3
-   XHS_WEB_BF_PREFER_MODES=board_refresh_mac,p05_shop_probe
+强制顺序（日常新机 / 跳步否决）：
+0) 【心跳租约 + 断点硬门】打开 tools/web_bf_claim_worker.py：
+   - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。
+   - 必须能搜到 web_bf_worker_ckpt 与 web-bf-resume（杀进程后续采，禁止只靠内存里的 goods_ids）。
+   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211
+     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件，再继续。
+   - 旧脚本不会心跳/不断点；2万批杀进程会丢 ID → 禁止用旧脚本 --loop。
+1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。
+2) 有则读 CURSOR_HANDOFF.md。
+3) 跑：python3 tools/web_bf_worker_bootstrap.py
+   - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。
+   - env_ready=false → 白话只问一次：请粘贴云端 Sync-Key（不是小红书 Cookie；主电脑/运维给）。
+4) 用户贴来 Sync-Key 后立刻执行：
+   python3 tools/web_bf_worker_bootstrap.py --set-sync-key "用户的KEY" --install-hang --once
+   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Mac LaunchAgent；试领一批。）
+5) 若 local_sync.env 已有 Sync-Key：先停旧挂机（若需升级脚本），再
+   python3 tools/web_bf_worker_bootstrap.py --install-hang --once
+   然后确保 --loop / LaunchAgent 跑的是新 claim_worker。
+6) 验收：
+   - claimed=1 且 upload ok，或 empty/队列空也算通；
+   - 今日有货时应领到 wbf-20261211-180117-* 或 wbf-20261211-180127-*；
+   - 有货时输出里应出现 lease_mode=heartbeat（或 heartbeat 字段）；大批次不得再只靠 2h 墙钟租约；
+   - 大批 claim 后必须有 crawl_data/web_bf_worker_ckpt/ 断点。
+   回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。
 
-T2) 安装 P0 定时（推荐）：
-   bash tools/web_bf_mac_local_p0_install_launchd.sh
-
-T3) 试跑一轮：
-   python3 tools/web_bf_mac_local_p0_run.py
-
-T4) 保持云队列 claim：
-   bash tools/web_bf_worker_install_launchd.sh
-
-T5) 白话回报（勿写 Sync-Key）：hostname、P0 batch_id、pull 来源、launchd loaded、claim 在跑。
-
-【禁止】等 Windows 派 P0 云批；停 claim 只跑 P0；workers>3；连热库；领 board_refresh_win；hang。
+禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat/无断点的旧 claim_worker 挂 2万批；杀进程后不换 ckpt 包却空转 heartbeat；在 Windows 热库主电脑上冒充 Mac 从机 claim。
