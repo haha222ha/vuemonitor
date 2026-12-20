@@ -287,7 +287,13 @@
           return;
         }
         app.classList.remove("hidden");
-        return loadCandidates();
+        return loadCandidates().then(function () {
+          var sp = new URLSearchParams(location.search || "");
+          var gid = sp.get("goods_id");
+          if (!gid) return;
+          var hit = state.candidates.find(function (x) { return x.goods_id === gid; });
+          if (hit) selectItem(hit);
+        });
       })
       .catch(function (e) {
         if (String(e.message) === "403") gate.classList.remove("hidden");
