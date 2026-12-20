@@ -2368,6 +2368,11 @@ class WebBfAckBody(BaseModel):
     note: str = ""
 
 
+class PrioritySkuListBody(BaseModel):
+    list_name: str = "hot_note_skus"
+    goods_ids: list[str] = Field(default_factory=list)
+
+
 class WebBfRequeueBody(BaseModel):
     batch_id: str = ""
     force_all: bool = False
@@ -2589,6 +2594,74 @@ def sync_web_bf_result_ack(body: WebBfAckBody, _: None = Depends(verify_sync_key
     from cloud_deploy.cloud_api import web_bf_store as wbf
 
     return wbf.ack_result(body.result_id, ok=body.ok, note=body.note)
+
+
+@app.post("/api/v1/sync/priority-sku-list")
+async def sync_priority_sku_list_post(
+    request: Request,
+    _: None = Depends(verify_sync_key),
+):
+    """Windows 推重点清单；Body 支持 JSON 或纯文本（每行一个 goods_id）。"""
+    from cloud_deploy.cloud_api import priority_list_store as pls
+
+    ct = (request.headers.get("content-type") or "").lower()
+    list_name = (request.query_params.get("list_name") or "").strip()
+    try:
+        if "application/json" in ct:
+            raw = await request.json()
+            if not isinstance(raw, dict):
+                raise HTTPException(status_code=400, detail="json_body_must_be_object")
+            name = str(raw.get("list_name") or list_name or "hot_note_skus").strip()
+            ids = raw.get("goods_ids") or []
+            if not isinstance(ids, list):
+                raise HTTPException(status_code=400, detail="goods_ids_must_be_array")
+            return pls.save_list(name, [str(x) for x in ids])
+        text = (await request.body()).decode("utf-8", errors="replace")
+        name = list_name or "hot_note_skus"
+        return pls.save_list(name, pls.parse_goods_ids(text))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@app.get("/api/v1/sync/priority-sku-list")
+def sync_priority_sku_list_get(
+    request: Request,
+    list_name: str = "hot_note_skus",
+    format: str = "",
+    _: None = Depends(verify_sync_key),
+):
+    """Mac 拉清单；支持 If-None-Match / ETag（sha256）。"""
+    from cloud_deploy.cloud_api import priority_list_store as pls
+
+    try:
+        data = pls.get_list_meta(list_name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    if not data.get("ok"):
+        raise HTTPException(status_code=404, detail=data.get("error") or "not_found")
+
+    etag = str(data.get("etag") or "").strip()
+    inm = (request.headers.get("if-none-match") or "").strip()
+    if etag and inm and inm == etag:
+        return Response(status_code=304)
+
+    if str(format or "").strip().lower() in ("txt", "text", "plain"):
+        resp = PlainTextResponse(
+            str(data.get("text") or ""),
+            media_type="text/plain; charset=utf-8",
+        )
+        if etag:
+            resp.headers["ETag"] = etag
+        return resp
+
+    body = {k: v for k, v in data.items() if k not in ("text", "etag")}
+    resp = Response(
+        content=json.dumps(body, ensure_ascii=False),
+        media_type="application/json; charset=utf-8",
+    )
+    if etag:
+        resp.headers["ETag"] = etag
+    return resp
 
 
 def _web_bf_worker_asset(*parts: str) -> str:
