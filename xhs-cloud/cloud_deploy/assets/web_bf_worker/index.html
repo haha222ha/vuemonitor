@@ -30,7 +30,7 @@ pre.box { margin:10px 0 0; padding:14px 16px; background:#0d1420; border:1px sol
 <main>
   <div class="tag">本页配齐 · 心跳续租 · 不跳转 Cursor · 不要 Cookie</div>
   <h1>Web 回填从机挂机配置</h1>
-  <p class="sub"><strong>Mac 主人只做一件事：</strong>复制下方「Mac 全自动提示词」到 Cursor → 只贴一次 Sync-Key。Agent 会 <code>curl</code> 自动下包、安装、挂 claim；<strong>不用</strong>你手动下载 zip、不用配数据库。api×1×3 · heartbeat 续租 · 零 PG · 零 Cookie。</p>
+  <p class="sub"><strong>Mac：</strong>复制「Mac 全自动提示词」到 Cursor 即可；Agent 只装挂机领任务采数回传，<strong>不推云、不连库</strong>。首次装机由 <strong>Windows 主电脑</strong> 运行 <code>python tools/emit_mac_setup_oneliner.py</code> 生成一整条粘贴块（含口令，只贴一次）。<strong>装过后</strong> Mac 再贴提示词即可，<code>curl | bash</code> 会读旧 env，<strong>不必再问 Key</strong>。api×1×3 · 零 PG · 零 Cookie。</p>
 
   <section class="card">
     <h2>① Mac 零人工命令（Agent 代跑）</h2>
@@ -66,26 +66,30 @@ XHS_WEB_STORE_BF_WORKERS=3
 
   <section class="card">
     <h2>④ Mac 全自动提示词（复制到 Cursor）</h2>
-    <p>仅详情 claim（零 PG）。店铺列表由主电脑 Windows 跑 <code>web_shop_list_hang</code>。</p>
-    <pre class="box" id="promptMacBox">【Mac Web 从机 · 全自动 · 零 PG】你是执行 Agent，禁止 A/B/C、禁止 Cookie、禁止 PostgreSQL、禁止让人类「浏览器下包/解压」。落地页：https://channel.xhs365.cn/web-bf/worker
+    <p>Mac 只采集 + zip 回传；推云/出报/写库均在 Windows。列表页远期同 claim，当前列表主扫在本机 <code>web_shop_list_hang</code>。</p>
+    <pre class="box" id="promptMacBox">【Mac 采集从机 · 只采不回推云】落地页：https://channel.xhs365.cn/web-bf/worker
 
-## 任务目标
-在本机自动：下载官方全量包 → 安装依赖 → 写入 Sync-Key → 挂 LaunchAgent → claim 云任务采详情 zip 上传。写库只在 Windows 主电脑。
+你是执行 Agent：自己开终端跑命令，禁止 A/B/C、禁止向主人解释技术名词。
 
-## 执行顺序（你必须自己跑终端，不要口述步骤）
-1) 若用户尚未给 Sync-Key：用一句话索取一次；拿到后立刻继续，勿再问路径。
-2) 在 Mac 终端执行（将 KEY 替换为用户所给 Sync-Key）：
-   curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash -s -- "用户的Sync-Key"
-   等价：export XHS_CLOUD_SYNC_KEY='用户的Sync-Key'
-   curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash
-3) 脚本会：curl 全量 zip（?v=auto1222）→ 解压到 ~/xhs-web-bf-worker → python3 tools/web_bf_mac_bootstrap.py --set-sync-key … --install-hang
-4) 验收（Agent 自跑）：
-   launchctl list | grep -i webbf || true
-   cd ~/xhs-web-bf-worker &amp;&amp; python3 tools/web_bf_claim_worker.py --once
-5) **禁止**：web_bf_mac_shop_list_round、connect_custom_pg、向用户要 PG/数据库、任意 XHS_PG_* / XHS_DB_BACKEND。若 env 里已有 PG 键，执行 sed 删掉后再 bootstrap。
-6) **Mac 不做店铺串行**；web_shop_queue 与 PG 只在 Windows 主电脑。你已 claim+prefer 正确 → **任务完成**，勿再要 PG。
-7) 若 --once 显示正在采旧 p05 大批：禁止 kill；回报「大批采完自动续新 prefer」。
-8) 回报：hostname、worker_id、--once 摘要、LaunchAgent 是否 loaded。勿复述 Sync-Key。</pre>
+## 宗旨（写死）
+Mac = claim → 采集（详情等）→ zip 上传到同步中转；**不是**推比货/笔记/店铺上云。
+禁止：PostgreSQL、出报、handoff、publish、web_bf_mac_shop_list_round、要 Cookie。
+写库 / 兜底 / 出报 / 推云 **只在 Windows**，Mac 任务到挂机跑起来即结束。
+
+## 你只跑这一条（优先）
+若 ~/xhs-web-bf-worker/local_sync.env 已存在且以前装过：**直接**
+  curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash
+（脚本会自动读旧 env，**不要再问主人要 Key**。）
+
+若从未装过：主人应已从 **Windows 主电脑** 复制「一整条任务」（含安装命令与口令一行）；你执行其中的 curl 即可。**禁止**单独追问 Key/PG/推云。
+
+装包后脚本会：下全量 zip ?v=auto1222 → ~/xhs-web-bf-worker → LaunchAgent → claim --loop。
+
+## 验收（自跑）
+launchctl list | grep -i webbf || true
+cd ~/xhs-web-bf-worker &amp;&amp; python3 tools/web_bf_claim_worker.py --once
+
+大批采集中禁止 kill。回报：hostname、worker_id、--once 摘要、LaunchAgent 是否 loaded。</pre>
     <div class="row">
       <button type="button" class="btn primary" id="copyPromptMac">复制 Mac 全自动提示词</button>
     </div>
@@ -160,7 +164,7 @@ R5) 回报：是否已停旧心跳、包版本、claimed batch_id、ckpt、是�
 </main>
 <script>
 const PROMPT = "【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库主库写、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。\n\n【Mac 用户注意】禁止读本段旧任务。Mac 只复制落地页「Mac 全自动提示词」（零 PG），勿要数据库、勿跑店铺串行。\n\n【兜底·杀进程丢 ID 续采】若刚被 --install-hang 杀掉旧进程、或大批卡在「已领取无载荷」：\nR0) 立刻停掉旧挂机（LaunchAgent/launchctl/正在跑的 claim_worker --loop），禁止再对旧批打 web-bf-heartbeat。\nR1) 下载全量包 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211 并解压，用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件。\nR2) 自检：脚本内必须有 web-bf-heartbeat、web_bf_worker_ckpt、web-bf-resume；没有则重下包。\nR3) python3 tools/web_bf_worker_bootstrap.py --install-hang --once ，再挂 --loop / LaunchAgent。\nR4) 应能 claim 到上表两批之一（或 resume 同 worker）。claim 后必须立刻有 ckpt。\nR5) 回报：是否已停旧心跳、包版本、claimed batch_id、ckpt、是否在采。勿写 Sync-Key。\n\n强制顺序（日常新机 / 跳步否决）：\n0) 【心跳租约 + 断点硬门】打开 tools/web_bf_claim_worker.py：\n   - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。\n   - 必须能搜到 web_bf_worker_ckpt 与 web-bf-resume（杀进程后续采，禁止只靠内存里的 goods_ids）。\n   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211\n     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件，再继续。\n   - 旧脚本不会心跳/不断点；2万批杀进程会丢 ID → 禁止用旧脚本 --loop。\n1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。\n2) 有则读 CURSOR_HANDOFF.md。\n3) 跑：python3 tools/web_bf_worker_bootstrap.py\n   - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。\n   - env_ready=false → 白话只问一次：请粘贴云端 Sync-Key（不是小红书 Cookie；主电脑/运维给）。\n4) 用户贴来 Sync-Key 后立刻执行：\n   python3 tools/web_bf_worker_bootstrap.py --set-sync-key \"用户的KEY\" --install-hang --once\n   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Mac LaunchAgent；试领一批。）\n5) 若 local_sync.env 已有 Sync-Key：先停旧挂机（若需升级脚本），再\n   python3 tools/web_bf_worker_bootstrap.py --install-hang --once\n   然后确保 --loop / LaunchAgent 跑的是新 claim_worker。\n6) 验收：\n   - claimed=1 且 upload ok，或 empty/队列空也算通；\n   - 今日有货时应领到 wbf-20261211-180117-* 或 wbf-20261211-180127-*；\n   - 有货时输出里应出现 lease_mode=heartbeat（或 heartbeat 字段）；大批次不得再只靠 2h 墙钟租约；\n   - 大批 claim 后必须有 crawl_data/web_bf_worker_ckpt/ 断点。\n   回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。\n\n禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat/无断点的旧 claim_worker 挂 2万批；杀进程后不换 ckpt 包却空转 heartbeat；在 Windows 热库主电脑上冒充 Mac 从机 claim。\n";
-const PROMPT_MAC = "【Mac Web 从机 · 全自动 · 零 PG】你是执行 Agent，禁止 A/B/C、禁止 Cookie、禁止 PostgreSQL、禁止让人类「浏览器下包/解压」。落地页：https://channel.xhs365.cn/web-bf/worker\n\n## 任务目标\n在本机自动：下载官方全量包 → 安装依赖 → 写入 Sync-Key → 挂 LaunchAgent → claim 云任务采详情 zip 上传。写库只在 Windows 主电脑。\n\n## 执行顺序（你必须自己跑终端，不要口述步骤）\n1) 若用户尚未给 Sync-Key：用一句话索取一次；拿到后立刻继续，勿再问路径。\n2) 在 Mac 终端执行（将 KEY 替换为用户所给 Sync-Key）：\n   curl -fsSL \"https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh\" | bash -s -- \"用户的Sync-Key\"\n   等价：export XHS_CLOUD_SYNC_KEY='用户的Sync-Key'\n   curl -fsSL \"https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh\" | bash\n3) 脚本会：curl 全量 zip（?v=auto1222）→ 解压到 ~/xhs-web-bf-worker → python3 tools/web_bf_mac_bootstrap.py --set-sync-key … --install-hang\n4) 验收（Agent 自跑）：\n   launchctl list | grep -i webbf || true\n   cd ~/xhs-web-bf-worker && python3 tools/web_bf_claim_worker.py --once\n5) **禁止**：web_bf_mac_shop_list_round、connect_custom_pg、向用户要 PG/数据库、任意 XHS_PG_* / XHS_DB_BACKEND。若 env 里已有 PG 键，执行 sed 删掉后再 bootstrap。\n6) **Mac 不做店铺串行**；web_shop_queue 与 PG 只在 Windows 主电脑。你已 claim+prefer 正确 → **任务完成**，勿再要 PG。\n7) 若 --once 显示正在采旧 p05 大批：禁止 kill；回报「大批采完自动续新 prefer」。\n8) 回报：hostname、worker_id、--once 摘要、LaunchAgent 是否 loaded。勿复述 Sync-Key。";
+const PROMPT_MAC = "【Mac 采集从机 · 只采不回推云】落地页：https://channel.xhs365.cn/web-bf/worker\n\n你是执行 Agent：自己开终端跑命令，禁止 A/B/C、禁止向主人解释技术名词。\n\n## 宗旨（写死）\nMac = claim → 采集（详情等）→ zip 上传到同步中转；**不是**推比货/笔记/店铺上云。\n禁止：PostgreSQL、出报、handoff、publish、web_bf_mac_shop_list_round、要 Cookie。\n写库 / 兜底 / 出报 / 推云 **只在 Windows**，Mac 任务到挂机跑起来即结束。\n\n## 你只跑这一条（优先）\n若 ~/xhs-web-bf-worker/local_sync.env 已存在且以前装过：**直接**\n  curl -fsSL \"https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh\" | bash\n（脚本会自动读旧 env，**不要再问主人要 Key**。）\n\n若从未装过：主人应已从 **Windows 主电脑** 复制「一整条任务」（含安装命令与口令一行）；你执行其中的 curl 即可。**禁止**单独追问 Key/PG/推云。\n\n装包后脚本会：下全量 zip ?v=auto1222 → ~/xhs-web-bf-worker → LaunchAgent → claim --loop。\n\n## 验收（自跑）\nlaunchctl list | grep -i webbf || true\ncd ~/xhs-web-bf-worker && python3 tools/web_bf_claim_worker.py --once\n\n大批采集中禁止 kill。回报：hostname、worker_id、--once 摘要、LaunchAgent 是否 loaded。";
 const ENV = "XHS_CLOUD_API_URL=https://channel.xhs365.cn\nXHS_CLOUD_SYNC_KEY=\nXHS_WEB_BF_WORKER_ID=web-bf-<主机名>\nXHS_PROXY_MODE=leaf\nXHS_LEAF_POOL_SIZE=1\nXHS_WEB_STORE_BF_WORKERS=3\n";
 async function copyText(text, okMsg) {
   const msg = document.getElementById('copyMsg');

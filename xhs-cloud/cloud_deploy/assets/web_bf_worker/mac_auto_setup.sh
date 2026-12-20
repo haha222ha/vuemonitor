@@ -46,9 +46,20 @@ cd "$INSTALL_ROOT"
 PY="$(command -v python3)"
 echo "[web-bf] python=$PY root=$INSTALL_ROOT"
 
-if [[ -z "$SYNC_KEY" ]]; then
-  echo "ERROR: 需要 Sync-Key： bash mac_auto_setup.sh 'KEY' 或 export XHS_CLOUD_SYNC_KEY"
-  exit 3
+# 已装过机：env 里已有口令则人类不必再贴 Key
+if [[ -z "$SYNC_KEY" ]] && [[ -f "$INSTALL_ROOT/local_sync.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$INSTALL_ROOT/local_sync.env"
+  set +a
+  SYNC_KEY="${XHS_CLOUD_SYNC_KEY:-}"
 fi
 
-exec "$PY" tools/web_bf_mac_bootstrap.py --set-sync-key "$SYNC_KEY" --install-hang
+SET_KEY_ARGS=()
+if [[ -n "$SYNC_KEY" ]]; then
+  SET_KEY_ARGS=(--set-sync-key "$SYNC_KEY")
+else
+  echo "WARN: 无 Sync-Key；若本机从未配过，请由主电脑给一条带 KEY 的安装命令（见 Windows: python tools/emit_mac_setup_oneliner.py）"
+fi
+
+exec "$PY" tools/web_bf_mac_bootstrap.py "${SET_KEY_ARGS[@]}" --install-hang
