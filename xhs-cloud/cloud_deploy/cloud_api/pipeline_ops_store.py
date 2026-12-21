@@ -52,15 +52,19 @@ DAY_NODES: list[dict[str, str]] = [
 
 
 def _root() -> str:
-    base = os.environ.get("XHS_PIPELINE_OPS_DIR") or os.environ.get("XHS_DATA_DIR")
-    if base:
-        return os.path.join(base, "pipeline_ops")
-    # 与 web_bf / priority_lists 同级
-    here = os.path.dirname(os.path.abspath(__file__))
-    # .../cloud_deploy/cloud_api → .../data
-    deploy = os.path.dirname(here)
-    cloud = os.path.dirname(deploy)
-    return os.path.join(cloud, "data", "pipeline_ops")
+    # 与 web_bf / priority_lists 同口径（get_settings().xhs_data_dir）
+    try:
+        from cloud_deploy.cloud_api.config import get_settings
+
+        return os.path.join(get_settings().xhs_data_dir, "pipeline_ops")
+    except Exception:
+        base = os.environ.get("XHS_PIPELINE_OPS_DIR") or os.environ.get("XHS_DATA_DIR")
+        if base:
+            return os.path.join(base, "pipeline_ops")
+        here = os.path.dirname(os.path.abspath(__file__))
+        deploy = os.path.dirname(here)
+        cloud = os.path.dirname(deploy)
+        return os.path.join(cloud, "data", "pipeline_ops")
 
 
 def _day_path(day: str) -> str:

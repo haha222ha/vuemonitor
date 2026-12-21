@@ -2448,16 +2448,19 @@ def sync_web_bf_status(_: None = Depends(verify_sync_key)):
 @app.post("/api/v1/sync/pipeline-event")
 def sync_pipeline_event(body: PipelineEventBody, _: None = Depends(verify_sync_key)):
     """中控打点：日节点 / 机器心跳（不写热库）。"""
-    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+    try:
+        from cloud_deploy.cloud_api import pipeline_ops_store as pops
 
-    return pops.record_event(
-        node=body.node,
-        machine_id=body.machine_id or "unknown",
-        status=body.status or "running",
-        detail=dict(body.detail or {}),
-        day=body.day or "",
-        role=body.role or "",
-    )
+        return pops.record_event(
+            node=body.node,
+            machine_id=body.machine_id or "unknown",
+            status=body.status or "running",
+            detail=dict(body.detail or {}),
+            day=body.day or "",
+            role=body.role or "",
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"pipeline_event:{e}") from e
 
 
 @app.get("/api/v1/sync/pipeline-day")
@@ -2466,9 +2469,12 @@ def sync_pipeline_day(
     _: None = Depends(verify_sync_key),
 ):
     """中控日账本 + 队列/清单摘要 + 告警。"""
-    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+    try:
+        from cloud_deploy.cloud_api import pipeline_ops_store as pops
 
-    return pops.day_snapshot(day or None)
+        return pops.day_snapshot(day or None)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"pipeline_day:{e}") from e
 
 
 @app.post("/api/v1/sync/pipeline-ops-refresh")
@@ -2477,9 +2483,12 @@ def sync_pipeline_ops_refresh(
     _: None = Depends(verify_sync_key),
 ):
     """重算告警写回日账本（云轻量调度）。"""
-    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+    try:
+        from cloud_deploy.cloud_api import pipeline_ops_store as pops
 
-    return pops.refresh_alerts_only(day or None)
+        return pops.refresh_alerts_only(day or None)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"pipeline_refresh:{e}") from e
 
 
 @app.get("/api/v1/sync/web-bf-inflight-ids")
@@ -2754,8 +2763,6 @@ def web_bf_worker_land():
 @app.get("/web-bf/ops/", response_class=HTMLResponse)
 def web_bf_ops_land(day: str = ""):
     """采集中控只读页：服务端注入当日摘要（无密钥、无 goods_id）。"""
-    from cloud_deploy.cloud_api import pipeline_ops_store as pops
-
     path = _web_bf_worker_asset("ops.html")
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="ops_land_missing")
@@ -2764,10 +2771,13 @@ def web_bf_ops_land(day: str = ""):
             html = f.read()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"ops_read:{e}") from e
-    snap = pops.day_snapshot(day or None)
-    # 公开页去掉可能过大的 raw；已是摘要
-    payload = json.dumps(snap, ensure_ascii=False)
-    # 防 </script> 打断
+    try:
+        from cloud_deploy.cloud_api import pipeline_ops_store as pops
+
+        snap = pops.day_snapshot(day or None)
+    except Exception as e:
+        snap = {"ok": False, "error": str(e)[:300], "nodes": [], "machines": [], "alerts": [], "queue": {}, "lists": {}, "events": []}
+    payload = json.dumps(snap, ensure_ascii=False, default=str)
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e")
     html = html.replace("__PIPELINE_DAY_JSON__", payload)
     return HTMLResponse(html)
