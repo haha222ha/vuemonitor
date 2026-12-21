@@ -6,36 +6,8 @@
 1) ~/xhs-web-bf
 2) 本机含 tools/web_bf_claim_worker.py 的目录
 
-# 要做什么（写死）
-把领单优先级改成：日本早班失败批置顶。
-
 环境变量必须是：
 XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
 
-# 步骤（逐条跑）
-cd 到工作根目录后：
-
-1) 写入 / 修正 local_sync.env（保留已有 Sync-Key，只改或追加 PREFER_MODES）：
-   - 若已有 XHS_WEB_BF_PREFER_MODES= 行 → 整行改成上面那串
-   - 若没有 → 追加一行
-
-   也可用：
-   python3 tools/web_bf_mac_bootstrap.py --install-hang
-   （bootstrap 默认 prefer 已含 p05_jp_mac_assist；若旧 env 已写死旧值，仍须手动改那一行）
-
-2) 重启挂机：
-   launchctl unload ~/Library/LaunchAgents/com.xhs.webbf.worker.plist 2>/dev/null || true
-   python3 tools/web_bf_mac_bootstrap.py --install-hang
-   launchctl list | grep -i webbf || true
-
-3) 验收：
-   grep XHS_WEB_BF_PREFER_MODES local_sync.env
-   python3 tools/web_bf_claim_worker.py --once
-
-# 口径
-- claim 时会把 prefer_modes 交给云端；云端按顺序领 pending。
-- 有 p05_jp_mac_assist 时必须先领它，再领 board_refresh_mac。
-- --once 得到 claimed（mode=p05_jp_mac_assist）或 empty 都算正常。
-
-# 回报（完成即停）
-hostname、PREFER_MODES 实际值、LaunchAgent 是否 loaded、--once 的 batch_id/queue_mode/empty。勿复述口令。
+步骤：改 local_sync.env 该行 → 重启 claim 挂机 → grep + --once。
+回报：hostname、PREFER、LaunchAgent、--once mode/empty。勿复述口令。
