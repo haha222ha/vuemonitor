@@ -1,24 +1,45 @@
-【Mac 本地化全量清单日更·2026-12-21】你是 Mac 从机执行官。主路径不再靠反复 claim 领批：Windows 把 keep 全量一次推到云端 priority-sku-list（board_keep_mac），你每天定时拉清单本地 1×3 采完上传。仅有新增/变更时 Windows 才再推清单。禁止问 A/B/C；禁止连热库；禁止 workers>3；禁止多 IP；禁止要 Web Cookie；禁止密钥进 git。落地页：https://channel.xhs365.cn/web-bf/worker
+【Mac 当前任务 · 日本失败 prefer 置顶 · 2026-12-21】
+你是 Mac Web-BF 从机执行官。禁止问 A/B/C；禁止连热库；禁止要 Cookie；禁止密钥进 git；禁止推云。
+落地页：https://channel.xhs365.cn/web-bf/worker
 
-【写死目标】
-1) 安装日更 keep：bash tools/web_bf_mac_local_keep_install_launchd.sh（每天 09:40）
-2) 脚本启动 GET /api/v1/sync/priority-sku-list?list_name=board_keep_mac ；失败用本地 cache 继续
-3) 按 2 万块本地采，zip 上传 web-bf-result-upload；batch_id=mac-local-keep-YYYYMMDD-HHMM-partNN；queue_mode=board_keep_mac
-4) 并行保留 P0：09:30/18:00 的 web_bf_mac_local_p0_run（hot_note_skus）
-5) claim worker 常驻：prefer **必须** 
-   XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
-   · 第一位 p05_jp_mac_assist = 日本机早班失败补采（置顶，有货立刻采）
-   · 主 keep 日更仍走清单，不靠 claim 拆批
+【只做这一件事】
+把 claim 领单优先级改成：日本早班失败批置顶。
+
+环境变量必须整行写成：
+XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
+
+含义：
+· 第一位 p05_jp_mac_assist = 日本机 morning-handoff 投来的失败货，有货立刻采
+· 第二位 board_refresh_mac = 普通 Mac 兜底
+· 第三位 p05_shop_probe = 探针类
+· 禁止领 board_refresh_win
+
+【工作根目录（按序找）】
+1) ~/xhs-web-bf
+2) 本机含 tools/web_bf_claim_worker.py 的目录
 
 【强制步骤】
-T0) 全量仓含：tools/web_bf_mac_local_keep_run.py、web_bf_mac_local_p0_run.py、web_bf_claim_worker.py
-T1) local_sync.env 保留 Sync-Key；prefer 写成：
-   XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
-T2) bash tools/web_bf_mac_local_keep_install_launchd.sh
-T3) bash tools/web_bf_mac_local_p0_install_launchd.sh
-T4) 重启 claim：bash tools/web_bf_worker_install_launchd.sh
-T5) 试跑：python3 tools/web_bf_mac_local_keep_run.py --pull-only
-    再：python3 tools/web_bf_mac_local_keep_run.py --max-chunks 1
-T6) 白话回报：hostname、prefer、pull.count、试跑 part01、是否能 claim 到 p05_jp_mac_assist
+T1) 打开 local_sync.env（与 claim 同仓根目录）：
+   - 已有 XHS_WEB_BF_PREFER_MODES= 行 → 整行改成上面那串
+   - 没有 → 追加一行
+   - 保留已有 XHS_CLOUD_SYNC_KEY / WORKER_ID，不要动 Key
 
-【禁止】prefer 漏掉 p05_jp_mac_assist；workers>3；连热库；领 board_refresh_win。
+T2) 重启 claim 挂机（任选其一，能 loaded 即可）：
+   bash tools/web_bf_worker_install_launchd.sh
+   或：
+   launchctl unload ~/Library/LaunchAgents/com.xhs.webbf.worker.plist 2>/dev/null || true
+   python3 tools/web_bf_mac_bootstrap.py --install-hang
+   launchctl list | grep -i webbf || true
+
+T3) 验收：
+   grep XHS_WEB_BF_PREFER_MODES local_sync.env
+   python3 tools/web_bf_claim_worker.py --once
+   · claimed 且 queue_mode=p05_jp_mac_assist → 完美
+   · empty / 领到 board_refresh_mac → 也正常（云上此刻可能还没有日本失败批）
+   · 禁止出现 prefer 里没有 p05_jp_mac_assist
+
+【白话回报（完成即停）】
+hostname、PREFER_MODES 实际值、LaunchAgent 是否 loaded、--once 的 batch_id/queue_mode 或 empty。勿复述 Sync-Key。
+
+【禁止】
+改完不重启挂机；prefer 写成旧的 board_refresh（无 _mac）；漏掉 p05_jp_mac_assist；workers>3；连热库。

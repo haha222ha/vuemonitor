@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Mac 本地化全量清单日更（一次投放）</title>
+<title>Mac 当前任务 · 日本失败 prefer 置顶</title>
 <style>
 :root { --bg:#0b1220; --card:#152033; --text:#e8eef8; --muted:#93a4bf; --acc:#3d8bfd; --ok:#3dd68c; --warn:#e6b84d; }
 * { box-sizing:border-box; }
@@ -27,64 +27,53 @@ pre.box { margin:10px 0 0; padding:14px 16px; background:#0d1420; border:1px sol
 </head>
 <body>
 <main>
-  <div class="tag">2026-12-21 · 全量一次投放 · 日更本地采 · 不靠反复 claim</div>
-  <h1>Mac 本地化全量清单日更</h1>
-  <p class="sub">Windows 推 keep 全量清单；Mac 定时本地采。P0 走 09:30/18:00。claim 的 prefer <b>必须置顶</b> <code>p05_jp_mac_assist</code>（日本机早班失败补采），再才是 board_refresh_mac / p05。</p>
+  <div class="tag">当前任务 · 只改 prefer · 给 Mac Cursor 复制执行</div>
+  <h1>日本失败补采 · prefer 置顶</h1>
+  <p class="sub">Mac 打开本页 → 复制完整提示词 → 贴进 Cursor 执行。目标：<code>XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe</code>，改完重启 claim 挂机。</p>
 
   <section class="card">
-    <h2>① 下载</h2>
-    <div class="row">
-      <a class="btn primary" href="/web-bf/worker-pack-full.zip?v=keep1221">下载全量包</a>
-      <a class="btn ghost" href="/assets/web_bf_worker/PROMPT.txt">PROMPT.txt</a>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>② env 模板</h2>
-    <pre class="box" id="envBox">XHS_CLOUD_API_URL=https://channel.xhs365.cn
-XHS_CLOUD_SYNC_KEY=
-XHS_WEB_BF_WORKER_ID=web-bf-&lt;主机名&gt;
-XHS_PROXY_MODE=leaf
-XHS_LEAF_POOL_SIZE=1
-XHS_WEB_STORE_BF_WORKERS=3
-XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
-</pre>
-    <div class="row"><button type="button" class="btn ghost" id="copyEnv">复制 env</button></div>
-  </section>
-
-  <section class="card">
-    <h2>③ 完整提示词（复制到 Mac Cursor）</h2>
+    <h2>① 一键复制（贴进 Mac Cursor）</h2>
     <pre class="box" id="promptBox"></pre>
-    <div class="row"><button type="button" class="btn primary" id="copyPrompt">复制完整提示词</button></div>
+    <div class="row"><button type="button" class="btn primary" id="copyPrompt">复制完整提示词</button>
+      <a class="btn ghost" href="/assets/web_bf_worker/PROMPT.txt?v=jpprefer1221">PROMPT.txt</a>
+    </div>
     <p class="okline" id="copyMsg"></p>
-    <p class="note">验收：--pull-only 有 count；试跑 part01 上传 ok；09:40 keep + 09:30/18:00 P0 launchd 已 loaded。</p>
+    <p class="note">验收：grep 看到 p05_jp_mac_assist 在第一位；claim --once 不报错（empty 也正常）。</p>
+  </section>
+
+  <section class="card">
+    <h2>② env 目标行</h2>
+    <pre class="box" id="envBox">XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
+</pre>
+    <div class="row"><button type="button" class="btn ghost" id="copyEnv">复制 prefer 行</button></div>
+  </section>
+
+  <section class="card">
+    <h2>③ 备用下载</h2>
+    <div class="row">
+      <a class="btn ghost" href="/web-bf/worker-pack-full.zip?v=jpprefer1221">下载全量包</a>
+      <a class="btn ghost" href="/assets/web_bf_worker/PROMPT_MAC_JP_ASSIST.txt?v=jpprefer1221">PROMPT_MAC_JP_ASSIST.txt</a>
+    </div>
   </section>
 </main>
 <script>
-const PROMPT = document.createElement('textarea');
-fetch('/assets/web_bf_worker/PROMPT.txt').then(r=>r.text()).then(t=>{
+fetch('/assets/web_bf_worker/PROMPT.txt?v=jpprefer1221').then(r=>r.text()).then(t=>{
   document.getElementById('promptBox').textContent = t;
   window.__PROMPT = t;
 }).catch(()=>{
-  const t = `见 PROMPT.txt（board_keep_mac 日更 + P0 双槽）`;
+  const t = '见 PROMPT.txt（日本失败 prefer 置顶）';
   document.getElementById('promptBox').textContent = t;
   window.__PROMPT = t;
 });
-const ENV = `XHS_CLOUD_API_URL=https://channel.xhs365.cn
-XHS_CLOUD_SYNC_KEY=
-XHS_WEB_BF_WORKER_ID=web-bf-<主机名>
-XHS_PROXY_MODE=leaf
-XHS_LEAF_POOL_SIZE=1
-XHS_WEB_STORE_BF_WORKERS=3
-XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
+const ENV = `XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
 `;
 async function copyText(text, okMsg) {
   const msg = document.getElementById('copyMsg');
   try { await navigator.clipboard.writeText(text); msg.textContent = okMsg; }
   catch (e) { msg.textContent = '复制失败：请手动全选。'; }
 }
-document.getElementById('copyPrompt').onclick = () => copyText(window.__PROMPT || document.getElementById('promptBox').textContent, '已复制提示词');
-document.getElementById('copyEnv').onclick = () => copyText(ENV, '已复制 env');
+document.getElementById('copyPrompt').onclick = () => copyText(window.__PROMPT || document.getElementById('promptBox').textContent, '已复制提示词 → 贴进 Mac Cursor');
+document.getElementById('copyEnv').onclick = () => copyText(ENV, '已复制 prefer 行');
 </script>
 </body>
 </html>
