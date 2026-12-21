@@ -1069,6 +1069,28 @@ def save_result_zip(
         q = _load_json(_queue_path(), _empty_queue())
         batches = q.setdefault("batches", {})
         row = batches.get(bid)
+        # 日本机 push 路径：任务不经云 claim，上传时按 manifest 自动登记 stub 批
+        if not isinstance(row, dict):
+            qm = str(man.get("queue_mode") or "").strip() or (
+                "p05_shop_probe" if str(bid).startswith("p05jp-") else "board_refresh"
+            )
+            row = {
+                "batch_id": bid,
+                "status": "claimed",
+                "scheme": str(man.get("scheme") or "1x3"),
+                "workers": 3,
+                "rotate_every": 0,
+                "queue_mode": qm,
+                "ttl_sec": 43200,
+                "goods_ids": [],
+                "n": int(ok_n + fail_n),
+                "created_at": _now(),
+                "claimed_by": wid,
+                "claimed_at": _now(),
+                "note": "auto_stub_from_result_upload",
+                "source": "jp_probe_inbox" if str(bid).startswith("p05jp-") else "orphan_upload",
+            }
+            batches[bid] = row
         n_ids = int(
             (row or {}).get("n")
             or len((row or {}).get("goods_ids") or [])
@@ -1100,13 +1122,20 @@ def save_result_zip(
             idx["results"] = results
             _save_json(_results_index_path(), idx)
 
+    # orphan/push 上传：结果已落盘 pending 即可 apply；仅真·全失败才标 rejected
+    if all_fail:
+        ret_status = "rejected_all_fail"
+    elif batch_finalized:
+        ret_status = "pending"
+    else:
+        ret_status = "pending"
     return {
         "ok": True,
         "result_id": rid,
         "batch_id": bid,
         "worker_id": wid,
         "bytes": len(raw),
-        "status": "pending" if batch_finalized else "rejected_all_fail",
+        "status": ret_status,
         "batch_finalized": batch_finalized,
         "all_fail": all_fail,
     }
