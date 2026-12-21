@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>采集中控 · 今日流水</title>
+<style>
+:root { --bg:#0b1220; --card:#152033; --text:#e8eef8; --muted:#93a4bf; --acc:#3d8bfd; --ok:#3dd68c; --warn:#e6b84d; --bad:#ff6b6b; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:linear-gradient(165deg,#0b1220,#121a2b 55%,#0b1220); color:var(--text); min-height:100vh; }
+main { max-width:980px; margin:0 auto; padding:28px 18px 72px; }
+h1 { font-size:1.25rem; margin:0 0 6px; }
+.sub { color:var(--muted); margin:0 0 16px; line-height:1.5; font-size:.92rem; }
+.card { background:var(--card); border:1px solid #27364f; border-radius:14px; padding:16px 18px; margin:0 0 12px; }
+.card h2 { margin:0 0 10px; font-size:.98rem; }
+.tag { display:inline-block; font-size:.7rem; color:var(--ok); border:1px solid #2a5a44; padding:2px 8px; border-radius:999px; margin-bottom:8px; }
+.row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.pill { font-size:.78rem; padding:4px 10px; border-radius:999px; border:1px solid #3a4d6a; color:var(--muted); }
+.pill.red { border-color:#7a3030; color:var(--bad); }
+.pill.yellow { border-color:#7a6230; color:var(--warn); }
+.pill.green { border-color:#2a5a44; color:var(--ok); }
+.nodes { display:flex; flex-wrap:wrap; gap:8px; }
+.node { min-width:110px; flex:1; background:#0d1420; border:1px solid #27364f; border-radius:10px; padding:10px; }
+.node .lab { font-size:.72rem; color:var(--muted); margin-bottom:4px; }
+.node .st { font-size:.85rem; font-weight:600; }
+.node.done { border-color:#2a5a44; }
+.node.running { border-color:#3d8bfd; }
+.node.error { border-color:#7a3030; }
+.node.yellow { border-color:#7a6230; }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+@media (min-width:720px){ .grid { grid-template-columns:1fr 1fr 1fr 1fr; } }
+.m { background:#0d1420; border:1px solid #27364f; border-radius:10px; padding:10px 12px; }
+.m b { display:block; margin-bottom:4px; }
+.m .meta { color:var(--muted); font-size:.78rem; line-height:1.45; }
+.dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:#555; }
+.dot.on { background:var(--ok); }
+.dot.off { background:#555; }
+pre.ev { margin:0; max-height:280px; overflow:auto; font-size:.75rem; color:#c9d7ef; white-space:pre-wrap; }
+a.link { color:var(--acc); }
+.alert { font-size:.86rem; margin:4px 0; padding:8px 10px; border-radius:8px; background:#0d1420; border:1px solid #27364f; }
+.alert.red { border-color:#7a3030; color:var(--bad); }
+.alert.yellow { border-color:#7a6230; color:var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <div class="tag">运维中台 · 只读 · 本机关机从机仍可跑</div>
+  <h1>采集中控 · 今日流水</h1>
+  <p class="sub">数据由服务端注入。从机任务页：<a class="link" href="/web-bf/worker">/web-bf/worker</a> · 自动刷新 60s</p>
+
+  <section class="card">
+    <h2>积压灯 · <span id="dayLabel">—</span></h2>
+    <div class="row" id="pills"></div>
+    <div id="alerts" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card">
+    <h2>今日节点</h2>
+    <div class="nodes" id="nodes"></div>
+  </section>
+
+  <section class="card">
+    <h2>四机 / 在线</h2>
+    <div class="grid" id="machines"></div>
+  </section>
+
+  <section class="card">
+    <h2>清单</h2>
+    <div class="row" id="lists"></div>
+  </section>
+
+  <section class="card">
+    <h2>最近事件</h2>
+    <pre class="ev" id="events"></pre>
+  </section>
+</main>
+<script>
+const DATA = __PIPELINE_DAY_JSON__;
+
+function stClass(s) {
+  s = (s || 'pending').toLowerCase();
+  if (s === 'done' || s === 'skip') return 'done';
+  if (s === 'error') return 'error';
+  if (s === 'running' || s === 'start') return 'running';
+  return '';
+}
+function render() {
+  const d = DATA || {};
+  document.getElementById('dayLabel').textContent = d.day || '—';
+  const q = d.queue || {};
+  const pills = document.getElementById('pills');
+  const mk = (t, cls) => { const s=document.createElement('span'); s.className='pill '+(cls||''); s.textContent=t; return s; };
+  pills.innerHTML = '';
+  pills.appendChild(mk('queue.pending=' + (q.queue_pending ?? '—'), q.queue_pending>=200?'yellow':''));
+  pills.appendChild(mk('queue.claimed=' + (q.queue_claimed ?? '—')));
+  pills.appendChild(mk('results.pending=' + (q.results_pending ?? '—'), q.results_pending>=50?'red': (q.results_pending>0?'yellow':'')));
+  pills.appendChild(mk('jp_assist.pending=' + (q.jp_assist_pending ?? '—'), q.jp_assist_pending>0?'yellow':''));
+  const al = document.getElementById('alerts');
+  al.innerHTML = '';
+  (d.alerts || []).forEach(a => {
+    const div = document.createElement('div');
+    div.className = 'alert ' + (a.level || '');
+    div.textContent = (a.code || '') + ' · ' + (a.msg || '');
+    al.appendChild(div);
+  });
+  const nodes = document.getElementById('nodes');
+  nodes.innerHTML = '';
+  (d.nodes || []).forEach(n => {
+    const el = document.createElement('div');
+    el.className = 'node ' + stClass(n.status);
+    el.innerHTML = '<div class="lab">'+ (n.label||n.id) +'</div><div class="st">'+ (n.status||'pending') +'</div>';
+    nodes.appendChild(el);
+  });
+  const ms = document.getElementById('machines');
+  ms.innerHTML = '';
+  const list = d.machines || [];
+  if (!list.length) {
+    ms.innerHTML = '<div class="m meta">暂无机器打点</div>';
+  } else {
+    list.forEach(m => {
+      const el = document.createElement('div');
+      el.className = 'm';
+      const det = m.detail || {};
+      el.innerHTML = '<b><span class="dot '+(m.online?'on':'off')+'"></span>'+ (m.machine_id||'?') +'</b>'
+        + '<div class="meta">role='+ (m.role||'—') +'<br>node='+ (m.last_node||'—') +' · '+ (m.last_status||'')
+        + '<br>'+ (m.last_seen||'')
+        + (det.queue_mode?('<br>mode='+det.queue_mode):'')
+        + (det.batch_id?('<br>batch='+det.batch_id):'')
+        + '</div>';
+      ms.appendChild(el);
+    });
+  }
+  const lists = document.getElementById('lists');
+  lists.innerHTML = '';
+  const L = d.lists || {};
+  Object.keys(L).forEach(k => {
+    if (k === 'error') return;
+    const v = L[k] || {};
+    lists.appendChild(mk(k + ': ' + (v.ok ? ('n='+v.count) : (v.error||'missing')), v.ok?'green':'yellow'));
+  });
+  const ev = (d.events || []).map(e => {
+    return (e.at||'') + ' ['+ (e.machine_id||'') +'] ' + (e.node||'') + '=' + (e.status||'')
+      + (e.detail && Object.keys(e.detail).length ? (' ' + JSON.stringify(e.detail)) : '');
+  }).join('\n');
+  document.getElementById('events').textContent = ev || '（暂无事件）';
+}
+render();
+setTimeout(() => location.reload(), 60000);
+</script>
+</body>
+</html>

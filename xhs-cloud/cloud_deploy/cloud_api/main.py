@@ -2417,6 +2417,15 @@ class WebBfLapSeedBody(BaseModel):
     note: str = ""
 
 
+class PipelineEventBody(BaseModel):
+    node: str
+    machine_id: str = "unknown"
+    status: str = "running"
+    detail: dict = Field(default_factory=dict)
+    day: str = ""
+    role: str = ""
+
+
 @app.get("/api/v1/sync/web-bf-worker-profile")
 def sync_web_bf_worker_profile(_: None = Depends(verify_sync_key)):
     """Mac 从机拉取备份库 PG 等环境（不下发落地页；云机维护 worker_profile.json）。"""
@@ -2434,6 +2443,43 @@ def sync_web_bf_status(_: None = Depends(verify_sync_key)):
     from cloud_deploy.cloud_api import web_bf_store as wbf
 
     return wbf.status_summary()
+
+
+@app.post("/api/v1/sync/pipeline-event")
+def sync_pipeline_event(body: PipelineEventBody, _: None = Depends(verify_sync_key)):
+    """中控打点：日节点 / 机器心跳（不写热库）。"""
+    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+
+    return pops.record_event(
+        node=body.node,
+        machine_id=body.machine_id or "unknown",
+        status=body.status or "running",
+        detail=dict(body.detail or {}),
+        day=body.day or "",
+        role=body.role or "",
+    )
+
+
+@app.get("/api/v1/sync/pipeline-day")
+def sync_pipeline_day(
+    day: str = "",
+    _: None = Depends(verify_sync_key),
+):
+    """中控日账本 + 队列/清单摘要 + 告警。"""
+    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+
+    return pops.day_snapshot(day or None)
+
+
+@app.post("/api/v1/sync/pipeline-ops-refresh")
+def sync_pipeline_ops_refresh(
+    day: str = "",
+    _: None = Depends(verify_sync_key),
+):
+    """重算告警写回日账本（云轻量调度）。"""
+    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+
+    return pops.refresh_alerts_only(day or None)
 
 
 @app.get("/api/v1/sync/web-bf-inflight-ids")
@@ -2702,6 +2748,29 @@ def web_bf_worker_land():
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="worker_land_missing")
     return FileResponse(path, media_type="text/html; charset=utf-8")
+
+
+@app.get("/web-bf/ops", response_class=HTMLResponse)
+@app.get("/web-bf/ops/", response_class=HTMLResponse)
+def web_bf_ops_land(day: str = ""):
+    """采集中控只读页：服务端注入当日摘要（无密钥、无 goods_id）。"""
+    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+
+    path = _web_bf_worker_asset("ops.html")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="ops_land_missing")
+    try:
+        with open(path, encoding="utf-8") as f:
+            html = f.read()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"ops_read:{e}") from e
+    snap = pops.day_snapshot(day or None)
+    # 公开页去掉可能过大的 raw；已是摘要
+    payload = json.dumps(snap, ensure_ascii=False)
+    # 防 </script> 打断
+    payload = payload.replace("<", "\\u003c").replace(">", "\\u003e")
+    html = html.replace("__PIPELINE_DAY_JSON__", payload)
+    return HTMLResponse(html)
 
 
 @app.head("/web-bf/worker")

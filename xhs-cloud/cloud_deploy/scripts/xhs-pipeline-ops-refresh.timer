@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh XHS pipeline ops alerts every 15 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+Persistent=true
+Unit=xhs-pipeline-ops-refresh.service
+
+[Install]
+WantedBy=timers.target

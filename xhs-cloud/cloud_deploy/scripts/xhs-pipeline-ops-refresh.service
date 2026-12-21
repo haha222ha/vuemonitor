@@ -1,0 +1,9 @@
+[Unit]
+Description=XHS pipeline ops alert refresh (no crawl, no hot DB)
+After=network.target xhs-cloud-api.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/xhs-cloud
+Environment=PYTHONPATH=/opt/xhs-cloud
+ExecStart=/bin/bash /opt/xhs-cloud/cloud_deploy/scripts/pipeline_ops_refresh.sh
