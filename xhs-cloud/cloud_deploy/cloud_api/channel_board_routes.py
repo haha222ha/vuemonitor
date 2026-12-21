@@ -2664,6 +2664,8 @@ def _has_pro_access(request: Request) -> bool:
 
 _SHOP_WATCH_TABLE_READY = False
 MAX_MEMBER_SHOP_WATCH = 20
+_STORE_BOARD_META_CACHE: dict[str, dict[str, Any]] | None = None
+_STORE_BOARD_META_BUILT_AT = 0.0
 
 
 def _ensure_shop_watch_tables():
@@ -2727,6 +2729,230 @@ def _extract_store_ids(raw: Any) -> list[str]:
     return out
 
 
+def _parse_shop_int(v: Any) -> int:
+    if v is None or v is False:
+        return 0
+    if isinstance(v, bool):
+        return 0
+    if isinstance(v, (int, float)):
+        try:
+            n = int(v)
+            return n if n > 0 else 0
+        except Exception:
+            return 0
+    s = str(v).strip().replace(",", "").replace("+", "").replace(" ", "")
+    if not s:
+        return 0
+    try:
+        if s.endswith(("万", "w", "W")):
+            return int(float(s[:-1]) * 10000)
+        return int(float(s))
+    except Exception:
+        return 0
+
+
+def _ensure_store_board_meta_index() -> dict[str, dict[str, Any]]:
+    """从云端店铺信息静态包建 store_id → 粉丝/店销/在库数 索引（进程内缓存）。"""
+    global _STORE_BOARD_META_CACHE, _STORE_BOARD_META_BUILT_AT
+    now = time.time()
+    if _STORE_BOARD_META_CACHE is not None and (now - _STORE_BOARD_META_BUILT_AT) < 1800:
+        return _STORE_BOARD_META_CACHE
+    root = os.path.join(_store_boards_root(), "latest")
+    shard_dir = os.path.join(root, "shards")
+    if not os.path.isdir(shard_dir):
+        shard_dir = root
+    idx: dict[str, dict[str, Any]] = {}
+    try:
+        names = sorted(
+            n
+            for n in os.listdir(shard_dir)
+            if n.startswith("items_") and n.endswith(".json")
+        )
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(shard_dir, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            continue
+        rows = data if isinstance(data, list) else (data.get("items") if isinstance(data, dict) else None)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            sid = str(row.get("store_id") or row.get("seller_id") or "").strip().lower()
+            if len(sid) != 24:
+                continue
+            fans = _parse_shop_int(row.get("fans_count") or row.get("store_fans") or row.get("fans"))
+            sales = _parse_shop_int(
+                row.get("shop_sales_n")
+                if row.get("shop_sales_n") is not None
+                else (row.get("shop_sales") or row.get("store_sold"))
+            )
+            goods_n = _parse_shop_int(row.get("goods_n") or row.get("goods_count") or row.get("goods_detail_n"))
+            new7 = _parse_shop_int(row.get("new_7d_n") or row.get("new_7d_count"))
+            idx[sid] = {
+                "store_name": str(row.get("store_name") or row.get("shop_name") or "").strip()[:120],
+                "fans_count": fans,
+                "shop_sales": sales,
+                "goods_count": goods_n,
+                "new_7d_count": new7,
+            }
+    _STORE_BOARD_META_CACHE = idx
+    _STORE_BOARD_META_BUILT_AT = now
+    return idx
+
+
+def _lookup_store_board_meta(store_id: str) -> dict[str, Any]:
+    sid = str(store_id or "").strip().lower()
+    if not sid:
+        return {}
+    return dict((_ensure_store_board_meta_index().get(sid) or {}))
+
+
+def _merge_shop_watch_meta(body: dict | None, sid: str, store_name: str = "") -> dict[str, Any]:
+    """前端传入字段 + 店铺信息看板回填，合成监控店铺展示用元数据。"""
+    b = body if isinstance(body, dict) else {}
+    meta = {
+        "store_name": (store_name or str(b.get("store_name") or b.get("shop_name") or "").strip())[:120],
+        "fans_count": _parse_shop_int(
+            b.get("fans_count") if b.get("fans_count") is not None else (b.get("fans") or b.get("store_fans"))
+        ),
+        "shop_sales": _parse_shop_int(
+            b.get("shop_sales_n")
+            if b.get("shop_sales_n") is not None
+            else (b.get("shop_sales") or b.get("store_sold"))
+        ),
+        "goods_count": _parse_shop_int(b.get("goods_count") or b.get("goods_n")),
+        "new_7d_count": _parse_shop_int(b.get("new_7d_count") or b.get("new_7d_n")),
+    }
+    board = _lookup_store_board_meta(sid)
+    if board:
+        if not meta["store_name"]:
+            meta["store_name"] = str(board.get("store_name") or "")[:120]
+        if meta["fans_count"] <= 0:
+            meta["fans_count"] = int(board.get("fans_count") or 0)
+        if meta["shop_sales"] <= 0:
+            meta["shop_sales"] = int(board.get("shop_sales") or 0)
+        if meta["goods_count"] <= 0:
+            meta["goods_count"] = int(board.get("goods_count") or 0)
+        if meta["new_7d_count"] <= 0:
+            meta["new_7d_count"] = int(board.get("new_7d_count") or 0)
+    return meta
+
+
+def _shop_manual_run_state_path(user_id: int) -> str:
+    from cloud_deploy.cloud_api.config import get_settings
+
+    root = get_settings().xhs_data_dir or "/opt/xhs-cloud/data"
+    d = os.path.join(root, "web_bf", "member_shop_manual_run")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        d = "/tmp/xhs_member_shop_manual_run"
+        os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"u_{int(user_id)}.json")
+
+
+def _shop_manual_done_today(user_id: int) -> tuple[bool, str]:
+    p = _shop_manual_run_state_path(user_id)
+    today = datetime.now().strftime("%Y-%m-%d")
+    if not os.path.isfile(p):
+        return False, ""
+    try:
+        raw = json.loads(open(p, encoding="utf-8").read())
+        d = str((raw or {}).get("date") or "")[:10]
+        return (d == today), str((raw or {}).get("at") or "")
+    except Exception:
+        return False, ""
+
+
+def _persist_shop_watch_from_snap(store_id: str, snap: dict[str, Any]) -> dict[str, Any]:
+    """把 Web 店铺快照写入 shop_goods_snapshot + 回写 member_shop_watchlist 指标。"""
+    sid = str(store_id or "").strip().lower()
+    goods = snap.get("goods") or []
+    from cloud_deploy.cloud_api import database_pg as db
+
+    with db._conn() as c:
+        with c.cursor() as cur:
+            for g in goods:
+                if not isinstance(g, dict):
+                    continue
+                gid = str(g.get("goods_id") or "").strip()
+                if len(gid) != 24:
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO shop_goods_snapshot (store_id, goods_id, title, price, sold, first_seen_at, last_seen_at)
+                    VALUES (%s, %s, %s, %s, %s, NOW(), NOW())
+                    ON CONFLICT (store_id, goods_id) DO UPDATE
+                    SET title = COALESCE(NULLIF(EXCLUDED.title, ''), shop_goods_snapshot.title),
+                        price = CASE WHEN EXCLUDED.price > 0 THEN EXCLUDED.price ELSE shop_goods_snapshot.price END,
+                        sold = GREATEST(shop_goods_snapshot.sold, EXCLUDED.sold),
+                        last_seen_at = NOW()
+                    """,
+                    (
+                        sid,
+                        gid,
+                        str(g.get("title") or "")[:120],
+                        float(g.get("price") or 0),
+                        int(g.get("sold") or 0),
+                    ),
+                )
+            cur.execute(
+                """
+                SELECT COUNT(*),
+                       COUNT(*) FILTER (WHERE first_seen_at >= NOW() - INTERVAL '7 days')
+                FROM shop_goods_snapshot
+                WHERE store_id = %s
+                """,
+                (sid,),
+            )
+            g_cnt, new_7d = cur.fetchone() or (0, 0)
+            fans = _parse_shop_int(snap.get("fans_count"))
+            sales = _parse_shop_int(snap.get("shop_sales"))
+            sname = str(snap.get("store_name") or "").strip()[:120]
+            cur.execute(
+                """
+                UPDATE member_shop_watchlist
+                SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                    fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                    shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                    goods_count = GREATEST(%s, goods_count),
+                    new_7d_count = %s,
+                    last_crawled_at = NOW()
+                WHERE store_id = %s
+                """,
+                (sname, fans, fans, sales, sales, int(g_cnt or 0), int(new_7d or 0), sid),
+            )
+    return {
+        "store_id": sid,
+        "goods": len(goods),
+        "goods_count": int(g_cnt or 0),
+        "new_7d_count": int(new_7d or 0),
+        "fans_count": fans,
+        "shop_sales": sales,
+    }
+
+
+def _bg_scan_shop_watch_sids(sids: list[str]) -> None:
+    """后台巡检监控店铺（不阻塞 API）。优先走 user-watch worker 的 Web 快照逻辑。"""
+    try:
+        from cloud_deploy.scripts.run_user_watch_worker import _fetch_vendor_web_snapshot
+    except Exception:
+        return
+    for sid in sids:
+        try:
+            snap = _fetch_vendor_web_snapshot(sid)
+            _persist_shop_watch_from_snap(sid, snap if isinstance(snap, dict) else {})
+        except Exception:
+            continue
+        time.sleep(1.2)
+
+
 @router.get("/api/v1/member/shop-watchlist")
 @router.get("/channel/api/v1/member/shop-watchlist")
 def member_shop_watchlist_list(request: Request):
@@ -2760,8 +2986,82 @@ def member_shop_watchlist_list(request: Request):
         }
         for r in rows
     ]
+    # 列表缺粉/销/在售时，用店铺信息看板即时回填并写回库（避免一直显示 —）
+    backfill: list[tuple] = []
+    for it in items:
+        need_name = not (it.get("store_name") or "").strip()
+        need_metrics = (
+            int(it.get("fans_count") or 0) <= 0
+            or int(it.get("shop_sales") or 0) <= 0
+            or int(it.get("goods_count") or 0) <= 0
+        )
+        if not (need_name or need_metrics):
+            continue
+        board = _lookup_store_board_meta(str(it.get("store_id") or ""))
+        if not board:
+            continue
+        if need_name and board.get("store_name"):
+            it["store_name"] = str(board.get("store_name") or "")
+        if int(it.get("fans_count") or 0) <= 0 and int(board.get("fans_count") or 0) > 0:
+            it["fans_count"] = int(board["fans_count"])
+        if int(it.get("shop_sales") or 0) <= 0 and int(board.get("shop_sales") or 0) > 0:
+            it["shop_sales"] = int(board["shop_sales"])
+        if int(it.get("goods_count") or 0) <= 0 and int(board.get("goods_count") or 0) > 0:
+            it["goods_count"] = int(board["goods_count"])
+        if int(it.get("new_7d_count") or 0) <= 0 and int(board.get("new_7d_count") or 0) > 0:
+            it["new_7d_count"] = int(board["new_7d_count"])
+        backfill.append(
+            (
+                it.get("store_name") or "",
+                int(it.get("fans_count") or 0),
+                int(it.get("shop_sales") or 0),
+                int(it.get("goods_count") or 0),
+                int(it.get("new_7d_count") or 0),
+                uid,
+                it.get("store_id"),
+            )
+        )
+    if backfill:
+        try:
+            with db._conn() as c:
+                with c.cursor() as cur:
+                    for row in backfill:
+                        cur.execute(
+                            """
+                            UPDATE member_shop_watchlist
+                            SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                                fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                                shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                                goods_count = CASE WHEN %s > 0 THEN %s ELSE goods_count END,
+                                new_7d_count = CASE WHEN %s > 0 THEN %s ELSE new_7d_count END
+                            WHERE user_id = %s AND store_id = %s
+                            """,
+                            (
+                                row[0],
+                                row[1],
+                                row[1],
+                                row[2],
+                                row[2],
+                                row[3],
+                                row[3],
+                                row[4],
+                                row[4],
+                                row[5],
+                                row[6],
+                            ),
+                        )
+        except Exception:
+            pass
+    done_today, run_at = _shop_manual_done_today(uid)
     return JSONResponse(
-        {"ok": True, "cap": MAX_MEMBER_SHOP_WATCH, "used": len(items), "items": items},
+        {
+            "ok": True,
+            "cap": MAX_MEMBER_SHOP_WATCH,
+            "used": len(items),
+            "items": items,
+            "manual_run_done_today": done_today,
+            "manual_run_at": run_at,
+        },
         headers=_NO_STORE,
     )
 
@@ -2769,10 +3069,15 @@ def member_shop_watchlist_list(request: Request):
 @router.post("/api/v1/member/shop-watchlist")
 @router.post("/channel/api/v1/member/shop-watchlist")
 async def member_shop_watchlist_add(request: Request):
-    """添加监控店铺（支持店铺 ID / 链接，多用户隔离，每用户上限 20 家）。"""
+    """添加监控店铺（支持店铺 ID / 链接，多用户隔离，每用户上限 20 家）。
+
+    写入时优先用请求体里的粉丝/店销/在售，缺则从「店铺信息」静态包回填。
+    """
     uid = _resolve_watch_uid(request)
     _ensure_shop_watch_tables()
     body = await request.json()
+    if not isinstance(body, dict):
+        body = {}
     sids = _extract_store_ids(body.get("store_ids") or body.get("store_id") or body.get("text") or "")
     sname = str(body.get("store_name") or "").strip()[:120]
     if not sids:
@@ -2784,31 +3089,146 @@ async def member_shop_watchlist_add(request: Request):
             used = int((cur.fetchone() or [0])[0])
             added = 0
             for sid in sids:
+                meta = _merge_shop_watch_meta(body if len(sids) == 1 else {}, sid, sname if len(sids) == 1 else "")
                 cur.execute(
                     "SELECT 1 FROM member_shop_watchlist WHERE user_id = %s AND store_id = %s",
                     (uid, sid),
                 )
                 if cur.fetchone():
-                    if sname:
-                        cur.execute(
-                            "UPDATE member_shop_watchlist SET store_name = %s WHERE user_id = %s AND store_id = %s AND COALESCE(store_name,'')=''",
-                            (sname, uid, sid),
-                        )
+                    cur.execute(
+                        """
+                        UPDATE member_shop_watchlist
+                        SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                            fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                            shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                            goods_count = CASE WHEN %s > 0 THEN %s ELSE goods_count END,
+                            new_7d_count = CASE WHEN %s > 0 THEN %s ELSE new_7d_count END
+                        WHERE user_id = %s AND store_id = %s
+                        """,
+                        (
+                            meta["store_name"],
+                            meta["fans_count"],
+                            meta["fans_count"],
+                            meta["shop_sales"],
+                            meta["shop_sales"],
+                            meta["goods_count"],
+                            meta["goods_count"],
+                            meta["new_7d_count"],
+                            meta["new_7d_count"],
+                            uid,
+                            sid,
+                        ),
+                    )
                     continue
                 if used + added >= MAX_MEMBER_SHOP_WATCH:
                     break
                 cur.execute(
                     """
-                    INSERT INTO member_shop_watchlist (user_id, store_id, store_name)
-                    VALUES (%s, %s, %s)
+                    INSERT INTO member_shop_watchlist
+                        (user_id, store_id, store_name, fans_count, shop_sales, goods_count, new_7d_count)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (user_id, store_id) DO NOTHING
                     """,
-                    (uid, sid, sname if len(sids) == 1 else ""),
+                    (
+                        uid,
+                        sid,
+                        meta["store_name"],
+                        int(meta["fans_count"] or 0),
+                        int(meta["shop_sales"] or 0),
+                        int(meta["goods_count"] or 0),
+                        int(meta["new_7d_count"] or 0),
+                    ),
                 )
                 added += 1
     if added == 0 and used >= MAX_MEMBER_SHOP_WATCH:
         raise HTTPException(status_code=400, detail=f"已达监控店铺上限（最多 {MAX_MEMBER_SHOP_WATCH} 家），请先移出部分店铺")
     return JSONResponse({"ok": True, "added": added, "used": used + added, "cap": MAX_MEMBER_SHOP_WATCH}, headers=_NO_STORE)
+
+
+@router.post("/api/v1/member/shop-watchlist/run-today")
+@router.post("/channel/api/v1/member/shop-watchlist/run-today")
+def member_shop_watchlist_run_today(request: Request):
+    """会员手动「立即更新今日」监控店铺：每日 1 次，后台巡检全店商品并回写粉丝/店销/上新。"""
+    import threading
+
+    uid = _resolve_watch_uid(request)
+    _ensure_shop_watch_tables()
+    done_today, run_at = _shop_manual_done_today(uid)
+    if done_today:
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "MANUAL_RUN_USED_TODAY",
+                "manual_run_done_today": True,
+                "manual_run_at": run_at,
+                "error": "当天已经使用完毕，今日巡检已标记为已完成",
+            },
+            status_code=400,
+            headers=_NO_STORE,
+        )
+    from cloud_deploy.cloud_api import database_pg as db
+
+    with db._conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                "SELECT store_id FROM member_shop_watchlist WHERE user_id = %s ORDER BY added_at DESC",
+                (uid,),
+            )
+            sids = [str(r[0]).strip().lower() for r in (cur.fetchall() or []) if r and r[0]]
+    if not sids:
+        return JSONResponse({"ok": False, "error": "当前没有监控店铺"}, status_code=400, headers=_NO_STORE)
+    # 先用店铺信息包即时回填展示字段，再后台 Web 巡检拿上新
+    for sid in sids:
+        board = _lookup_store_board_meta(sid)
+        if not board:
+            continue
+        try:
+            with db._conn() as c:
+                with c.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE member_shop_watchlist
+                        SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                            fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                            shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                            goods_count = CASE WHEN %s > 0 THEN %s ELSE goods_count END,
+                            new_7d_count = CASE WHEN %s > 0 THEN %s ELSE new_7d_count END
+                        WHERE user_id = %s AND store_id = %s
+                        """,
+                        (
+                            board.get("store_name") or "",
+                            int(board.get("fans_count") or 0),
+                            int(board.get("fans_count") or 0),
+                            int(board.get("shop_sales") or 0),
+                            int(board.get("shop_sales") or 0),
+                            int(board.get("goods_count") or 0),
+                            int(board.get("goods_count") or 0),
+                            int(board.get("new_7d_count") or 0),
+                            int(board.get("new_7d_count") or 0),
+                            uid,
+                            sid,
+                        ),
+                    )
+        except Exception:
+            pass
+    threading.Thread(target=_bg_scan_shop_watch_sids, args=(sids,), daemon=True).start()
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    today = now_s[:10]
+    try:
+        with open(_shop_manual_run_state_path(uid), "w", encoding="utf-8") as f:
+            json.dump({"date": today, "at": now_s, "n": len(sids)}, f, ensure_ascii=False)
+    except Exception:
+        pass
+    return JSONResponse(
+        {
+            "ok": True,
+            "n": len(sids),
+            "manual_run_done_today": True,
+            "manual_run_at": now_s,
+            "message": f"已触发 {len(sids)} 家店铺巡检（后台进行中，稍后点刷新查看上新）",
+        },
+        headers=_NO_STORE,
+    )
 
 
 @router.delete("/api/v1/member/shop-watchlist/{store_id}")
