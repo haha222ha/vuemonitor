@@ -29,7 +29,7 @@ pre.box { margin:10px 0 0; padding:14px 16px; background:#0d1420; border:1px sol
 <main>
   <div class="tag">2026-12-21 · 全量一次投放 · 日更本地采 · 不靠反复 claim</div>
   <h1>Mac 本地化全量清单日更</h1>
-  <p class="sub">Windows 把比货 keep 全量整理成 <code>board_keep_mac</code> 推到云端（有新增才再推）。Mac 每天定时拉清单本地 1×3 采集上传。P0 重点 SKU 仍走 09:30/18:00。claim 只作兜底，不再当主路径拆批领单。</p>
+  <p class="sub">Windows 推 keep 全量清单；Mac 定时本地采。P0 走 09:30/18:00。claim 的 prefer <b>必须置顶</b> <code>p05_jp_mac_assist</code>（日本机早班失败补采），再才是 board_refresh_mac / p05。</p>
 
   <section class="card">
     <h2>① 下载</h2>
@@ -47,7 +47,7 @@ XHS_WEB_BF_WORKER_ID=web-bf-&lt;主机名&gt;
 XHS_PROXY_MODE=leaf
 XHS_LEAF_POOL_SIZE=1
 XHS_WEB_STORE_BF_WORKERS=3
-XHS_WEB_BF_PREFER_MODES=board_refresh_mac,p05_shop_probe
+XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
 </pre>
     <div class="row"><button type="button" class="btn ghost" id="copyEnv">复制 env</button></div>
   </section>
@@ -76,7 +76,7 @@ XHS_WEB_BF_WORKER_ID=web-bf-<主机名>
 XHS_PROXY_MODE=leaf
 XHS_LEAF_POOL_SIZE=1
 XHS_WEB_STORE_BF_WORKERS=3
-XHS_WEB_BF_PREFER_MODES=board_refresh_mac,p05_shop_probe
+XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
 `;
 async function copyText(text, okMsg) {
   const msg = document.getElementById('copyMsg');

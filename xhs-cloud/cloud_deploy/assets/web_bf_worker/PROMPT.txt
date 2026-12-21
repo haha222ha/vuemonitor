@@ -5,15 +5,20 @@
 2) 脚本启动 GET /api/v1/sync/priority-sku-list?list_name=board_keep_mac ；失败用本地 cache 继续
 3) 按 2 万块本地采，zip 上传 web-bf-result-upload；batch_id=mac-local-keep-YYYYMMDD-HHMM-partNN；queue_mode=board_keep_mac
 4) 并行保留 P0：09:30/18:00 的 web_bf_mac_local_p0_run（hot_note_skus）
-5) claim worker 仅作兜底（prefer=board_refresh_mac,p05_shop_probe）；主日更不依赖 claim 拆批
+5) claim worker 常驻：prefer **必须** 
+   XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
+   · 第一位 p05_jp_mac_assist = 日本机早班失败补采（置顶，有货立刻采）
+   · 主 keep 日更仍走清单，不靠 claim 拆批
 
 【强制步骤】
 T0) 全量仓含：tools/web_bf_mac_local_keep_run.py、web_bf_mac_local_p0_run.py、web_bf_claim_worker.py
-T1) local_sync.env 保留 Sync-Key；XHS_WEB_BF_PREFER_MODES=board_refresh_mac,p05_shop_probe
+T1) local_sync.env 保留 Sync-Key；prefer 写成：
+   XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
 T2) bash tools/web_bf_mac_local_keep_install_launchd.sh
 T3) bash tools/web_bf_mac_local_p0_install_launchd.sh
-T4) 试跑：python3 tools/web_bf_mac_local_keep_run.py --pull-only
+T4) 重启 claim：bash tools/web_bf_worker_install_launchd.sh
+T5) 试跑：python3 tools/web_bf_mac_local_keep_run.py --pull-only
     再：python3 tools/web_bf_mac_local_keep_run.py --max-chunks 1
-T5) 白话回报：hostname、pull.count、试跑 part01 是否 upload ok、两个 launchd 是否 loaded
+T6) 白话回报：hostname、prefer、pull.count、试跑 part01、是否能 claim 到 p05_jp_mac_assist
 
-【禁止】等 Windows 反复 enqueue/claim 拆批当主路径；workers>3；连热库；领 board_refresh_win。
+【禁止】prefer 漏掉 p05_jp_mac_assist；workers>3；连热库；领 board_refresh_win。
