@@ -13,7 +13,13 @@ from cloud_deploy.cloud_api.config import get_settings
 
 _lock = threading.RLock()
 
-ALLOWED_LISTS = frozenset({"hot_note_skus", "p05_shop_probes"})
+ALLOWED_LISTS = frozenset(
+    {
+        "hot_note_skus",
+        "p05_shop_probes",
+        "board_keep_mac",  # Mac 日更全量 keep：一次投放，仅增量再推
+    }
+)
 _GID_RE = re.compile(r"^[0-9a-fA-F]{24}$")
 
 
