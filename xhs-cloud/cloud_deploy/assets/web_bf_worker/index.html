@@ -3,17 +3,19 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Mac 当前任务 · 日本失败 prefer 置顶</title>
+<title>三机协同 · Mac / B电 / 日本机</title>
 <style>
 :root { --bg:#0b1220; --card:#152033; --text:#e8eef8; --muted:#93a4bf; --acc:#3d8bfd; --ok:#3dd68c; --warn:#e6b84d; }
 * { box-sizing:border-box; }
 body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(1200px 600px at 10% -10%,#1a2b4a,transparent),linear-gradient(165deg,#0b1220,#121a2b 55%,#0b1220); color:var(--text); min-height:100vh; }
-main { max-width:820px; margin:0 auto; padding:36px 20px 80px; }
-h1 { font-size:1.4rem; margin:0 0 8px; }
-.sub { color:var(--muted); margin:0 0 20px; line-height:1.55; }
+main { max-width:880px; margin:0 auto; padding:36px 20px 80px; }
+h1 { font-size:1.35rem; margin:0 0 8px; }
+.sub { color:var(--muted); margin:0 0 18px; line-height:1.55; }
 .card { background:var(--card); border:1px solid #27364f; border-radius:16px; padding:18px 20px; margin:0 0 14px; }
 .card h2 { margin:0 0 8px; font-size:1.02rem; }
-.card p, .card li { color:var(--muted); line-height:1.55; font-size:.94rem; }
+.tabs { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
+.tab { border:1px solid #3a4d6a; background:#0d1420; color:var(--text); border-radius:999px; padding:8px 14px; font-weight:600; font-size:.88rem; cursor:pointer; }
+.tab.active { background:var(--acc); border-color:var(--acc); color:#fff; }
 .row { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
 a.btn, button.btn { appearance:none; border:0; border-radius:10px; padding:11px 16px; font-weight:600; font-size:.92rem; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:8px; color:inherit; }
 a.btn.primary, button.btn.primary { background:var(--acc); color:#fff; }
@@ -22,58 +24,99 @@ a.btn.ghost, button.btn.ghost { background:transparent; border:1px solid #3a4d6a
 code { background:#0d1420; padding:2px 6px; border-radius:6px; font-size:.84rem; }
 .note { font-size:.84rem; color:var(--warn); margin-top:10px; }
 .okline { color:var(--ok); font-size:.88rem; margin-top:8px; min-height:1.2em; }
-pre.box { margin:10px 0 0; padding:14px 16px; background:#0d1420; border:1px solid #27364f; border-radius:12px; color:#c9d7ef; font-size:.82rem; line-height:1.5; white-space:pre-wrap; word-break:break-word; max-height:480px; overflow:auto; }
+pre.box { margin:10px 0 0; padding:14px 16px; background:#0d1420; border:1px solid #27364f; border-radius:12px; color:#c9d7ef; font-size:.82rem; line-height:1.5; white-space:pre-wrap; word-break:break-word; max-height:420px; overflow:auto; }
+.grid { display:grid; grid-template-columns:1fr; gap:8px; color:var(--muted); font-size:.9rem; line-height:1.5; }
+@media (min-width:720px){ .grid { grid-template-columns:1fr 1fr 1fr; } }
+.grid b { color:var(--text); display:block; margin-bottom:4px; }
+.hidden { display:none !important; }
 </style>
 </head>
 <body>
 <main>
-  <div class="tag">当前任务 · 只改 prefer · 给 Mac Cursor 复制执行</div>
-  <h1>日本失败补采 · prefer 置顶</h1>
-  <p class="sub">Mac 打开本页 → 复制完整提示词 → 贴进 Cursor 执行。目标：<code>XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe</code>，改完重启 claim 挂机。</p>
+  <div class="tag">三机协同 · 按页签复制提示词给对应机器的 Cursor</div>
+  <h1>Mac / B电 / 日本机 · 落地任务台</h1>
+  <p class="sub">主电脑只推清单 + apply。三台机器各干各的，不要串岗。香港云只中转队列与 zip。</p>
 
   <section class="card">
-    <h2>① 一键复制（贴进 Mac Cursor）</h2>
-    <pre class="box" id="promptBox"></pre>
-    <div class="row"><button type="button" class="btn primary" id="copyPrompt">复制完整提示词</button>
-      <a class="btn ghost" href="/assets/web_bf_worker/PROMPT.txt?v=jpprefer1221">PROMPT.txt</a>
+    <h2>分工一览</h2>
+    <div class="grid">
+      <div><b>Mac</b>P0+keep 清单日更<br>日本失败 <code>p05_jp_mac_assist</code> 置顶<br>claim 兜底 mac 轨</div>
+      <div><b>B电</b>Windows 1×3 从机<br>prefer：<code>board_refresh_win</code><br>不抢日本失败 / keep</div>
+      <div><b>日本机</b>早晚班探针<br>handoff → Mac 补采<br>ingest → settle 推港</div>
+    </div>
+  </section>
+
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab active" data-role="mac">① Mac</button>
+    <button type="button" class="tab" data-role="b">② B电</button>
+    <button type="button" class="tab" data-role="jp">③ 日本机</button>
+  </div>
+
+  <section class="card" id="panel">
+    <h2 id="roleTitle">Mac · 当前任务</h2>
+    <p class="sub" id="roleHint" style="margin:0 0 8px"></p>
+    <pre class="box" id="promptBox">加载中…</pre>
+    <div class="row">
+      <button type="button" class="btn primary" id="copyPrompt">复制完整提示词 → 贴进 Cursor</button>
+      <a class="btn ghost" id="promptLink" href="/assets/web_bf_worker/PROMPT_MAC.txt?v=tri1221">打开 PROMPT</a>
+      <a class="btn ghost" href="/web-bf/worker-pack-full.zip?v=tri1221">下载全量包</a>
     </div>
     <p class="okline" id="copyMsg"></p>
-    <p class="note">验收：grep 看到 p05_jp_mac_assist 在第一位；claim --once 不报错（empty 也正常）。</p>
-  </section>
-
-  <section class="card">
-    <h2>② env 目标行</h2>
-    <pre class="box" id="envBox">XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
-</pre>
-    <div class="row"><button type="button" class="btn ghost" id="copyEnv">复制 prefer 行</button></div>
-  </section>
-
-  <section class="card">
-    <h2>③ 备用下载</h2>
-    <div class="row">
-      <a class="btn ghost" href="/web-bf/worker-pack-full.zip?v=jpprefer1221">下载全量包</a>
-      <a class="btn ghost" href="/assets/web_bf_worker/PROMPT_MAC_JP_ASSIST.txt?v=jpprefer1221">PROMPT_MAC_JP_ASSIST.txt</a>
-    </div>
+    <p class="note" id="roleNote"></p>
   </section>
 </main>
 <script>
-fetch('/assets/web_bf_worker/PROMPT.txt?v=jpprefer1221').then(r=>r.text()).then(t=>{
-  document.getElementById('promptBox').textContent = t;
-  window.__PROMPT = t;
-}).catch(()=>{
-  const t = '见 PROMPT.txt（日本失败 prefer 置顶）';
-  document.getElementById('promptBox').textContent = t;
-  window.__PROMPT = t;
-});
-const ENV = `XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
-`;
-async function copyText(text, okMsg) {
-  const msg = document.getElementById('copyMsg');
-  try { await navigator.clipboard.writeText(text); msg.textContent = okMsg; }
-  catch (e) { msg.textContent = '复制失败：请手动全选。'; }
+const ROLES = {
+  mac: {
+    title: "Mac · 日本失败 prefer + keep 验收",
+    hint: "prefer 必须第一位 p05_jp_mac_assist；再跑 keep --pull-only。",
+    file: "/assets/web_bf_worker/PROMPT_MAC.txt?v=tri1221",
+    note: "验收：grep 见 p05_jp_mac_assist；keep pull≈31万；claim --once 不报错。"
+  },
+  b: {
+    title: "B电 · Windows 从机 1×3",
+    hint: "WORKER_ID=web-bf-B；prefer=board_refresh_win,p05_shop_probe。",
+    file: "/assets/web_bf_worker/PROMPT_B.txt?v=tri1221",
+    note: "验收：--once claimed/empty；勿领 board_refresh_mac / p05_jp_mac_assist。"
+  },
+  jp: {
+    title: "日本机 · 早晚班 + handoff",
+    hint: "morning-handoff → ingest-mac → evening-retry → final-settle。",
+    file: "/assets/web_bf_worker/PROMPT_JP.txt?v=tri1221",
+    note: "验收：云上出现 p05_jp_mac_assist（有失败时）；settle 推港。"
+  }
+};
+let cur = "mac";
+let promptText = "";
+async function loadRole(role) {
+  cur = role;
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.role === role));
+  const meta = ROLES[role];
+  document.getElementById("roleTitle").textContent = meta.title;
+  document.getElementById("roleHint").textContent = meta.hint;
+  document.getElementById("roleNote").textContent = meta.note;
+  document.getElementById("promptLink").href = meta.file;
+  document.getElementById("promptBox").textContent = "加载中…";
+  try {
+    const t = await (await fetch(meta.file)).text();
+    promptText = t;
+    document.getElementById("promptBox").textContent = t;
+  } catch (e) {
+    promptText = "";
+    document.getElementById("promptBox").textContent = "加载失败，请点「打开 PROMPT」。";
+  }
 }
-document.getElementById('copyPrompt').onclick = () => copyText(window.__PROMPT || document.getElementById('promptBox').textContent, '已复制提示词 → 贴进 Mac Cursor');
-document.getElementById('copyEnv').onclick = () => copyText(ENV, '已复制 prefer 行');
+document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => loadRole(btn.dataset.role)));
+document.getElementById("copyPrompt").onclick = async () => {
+  const msg = document.getElementById("copyMsg");
+  try {
+    await navigator.clipboard.writeText(promptText || document.getElementById("promptBox").textContent);
+    msg.textContent = "已复制 → 贴进对应机器的 Cursor";
+  } catch (e) {
+    msg.textContent = "复制失败：请手动全选。";
+  }
+};
+loadRole("mac");
 </script>
 </body>
 </html>

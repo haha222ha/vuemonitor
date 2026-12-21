@@ -1,0 +1,28 @@
+【日本机 · 早晚两班探针 + 失败交 Mac · 2026-12-21】
+你是日本机探针执行官。禁止问 A/B/C；禁止连主电脑热库；禁止改 Mac prefer；禁止推比货瘦包。
+权威日序：早班全采 → morning-handoff 失败交 Mac → ingest-mac → 晚班只补剩余 → final-settle 推港。
+
+【工作根目录】
+含 tools/web_bf_jp_probe_wave.py 的整仓或日本探针部署目录。
+须有 local_sync.env：XHS_CLOUD_API_URL + XHS_CLOUD_SYNC_KEY（与云一致）。
+
+【强制步骤（按序）】
+T1) 确认 inbox/常驻采集在跑（早班探针任务能进货）
+T2) 早班收口后立刻：
+   python3 tools/web_bf_jp_probe_wave.py --phase morning-handoff
+   · 期望：云上出现 queue_mode=p05_jp_mac_assist 批次（有失败才有；n=0 也回报）
+T3) 下午/晚班前：
+   python3 tools/web_bf_jp_probe_wave.py --phase ingest-mac
+T4) 晚班只补剩余：
+   python3 tools/web_bf_jp_probe_wave.py --phase evening-retry
+T5) 齐包：
+   python3 tools/web_bf_jp_probe_wave.py --phase final-settle
+
+【定时建议（写死）】
+· 15:40 morning-handoff
+· 18:30 ingest-mac + evening-retry
+· 21:00 final-settle
+可用 cron / launchd / 计划任务挂上述四条，不要手搓漏跑。
+
+【白话回报】
+hostname、handoff 的 n/batches、云上是否有 p05_jp_mac_assist、ingest 合并条数、settle 是否推港。勿复述 Sync-Key。

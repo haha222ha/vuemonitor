@@ -1,0 +1,41 @@
+【Mac 当前任务 · 日本失败 prefer 置顶 · 2026-12-21】
+你是 Mac Web-BF 从机执行官。禁止问 A/B/C；禁止连热库；禁止要 Cookie；禁止密钥进 git；禁止推云。
+落地页：https://channel.xhs365.cn/web-bf/worker
+
+【只做这一件事】
+把 claim 领单优先级改成：日本早班失败批置顶。
+
+环境变量必须整行写成：
+XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
+
+含义：
+· 第一位 p05_jp_mac_assist = 日本机 morning-handoff 失败货，有货立刻采
+· 第二位 board_refresh_mac = 普通 Mac 兜底
+· 第三位 p05_shop_probe = 探针类
+· 禁止领 board_refresh_win
+
+【工作根目录（按序找）】
+1) ~/xhs-web-bf
+2) 本机含 tools/web_bf_claim_worker.py 的目录
+
+【强制步骤】
+T1) 打开 local_sync.env：
+   - 已有 XHS_WEB_BF_PREFER_MODES= 行 → 整行改成上面那串
+   - 没有 → 追加一行
+   - 保留已有 Sync-Key / WORKER_ID
+
+T2) 重启 claim 挂机：
+   bash tools/web_bf_worker_install_launchd.sh
+   或 launchctl unload ~/Library/LaunchAgents/com.xhs.webbf.worker.plist 2>/dev/null || true
+      python3 tools/web_bf_mac_bootstrap.py --install-hang
+
+T3) 若 keep 尚未验收（清单已上云 31 万）：
+   python3 tools/web_bf_mac_local_keep_run.py --pull-only
+   python3 tools/web_bf_mac_local_keep_run.py --max-chunks 1
+
+T4) 验收：
+   grep XHS_WEB_BF_PREFER_MODES local_sync.env
+   python3 tools/web_bf_claim_worker.py --once
+
+【白话回报】
+hostname、PREFER_MODES、keep pull count、LaunchAgent、--once 的 mode/empty。勿复述 Sync-Key。
