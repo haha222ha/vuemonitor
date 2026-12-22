@@ -33,7 +33,7 @@ def load_worker_profile() -> dict[str, Any]:
         "XHS_WEB_BF_PREFER_MODES": str(
             raw.get("prefer_modes")
             or raw.get("XHS_WEB_BF_PREFER_MODES")
-            or "board_refresh,p05_shop_probe,hot_note_priority"
+            or "p05_jp_mac_assist,board_refresh_mac,p05_shop_probe,hot_note_priority"
         ),
-        "note": "从机禁止 PG；店铺队列与写库仅在主电脑 Windows",
+        "note": "从机禁止 PG；店铺队列与写库仅在主电脑 Windows；Mac 须置顶 p05_jp_mac_assist",
     }
