@@ -257,6 +257,7 @@ def _process_batch(batch: dict, db, web_bf_store) -> dict:
                 ok_n += 1
                 sold = int(detail.get("real_sales") or 0)
                 price = float(detail.get("deal_price") or detail.get("product_price") or 0)
+                shop_id = str(detail.get("shop_id") or detail.get("store_id") or "").strip().lower()
                 rows.append(
                     {
                         "goods_id": gid,
@@ -264,7 +265,7 @@ def _process_batch(batch: dict, db, web_bf_store) -> dict:
                         "status": "ok",
                         "sold_num": sold,
                         "price": price,
-                        "shop_id": str(detail.get("shop_id") or ""),
+                        "shop_id": shop_id,
                         "shop_name": str(detail.get("shop_name") or ""),
                     }
                 )
@@ -279,6 +280,11 @@ def _process_batch(batch: dict, db, web_bf_store) -> dict:
                         "fetch_status": "ok",
                     }
                 )
+                # 另路：用户监控了该店商品 → 详情 sellerH5 粉销回写监控店铺（列表巡检不改粉销）
+                try:
+                    _update_shop_watch_metrics_from_goods_detail(detail)
+                except Exception as e:
+                    print(f"[user-watch] shop metrics backfill fail gid={gid}: {e}", flush=True)
             else:
                 fail_n += 1
                 rows.append(
@@ -332,6 +338,45 @@ def _parse_cn_num_shop(v) -> int:
         return int(float(s))
     except Exception:
         return 0
+
+
+def _update_shop_watch_metrics_from_goods_detail(detail: dict) -> None:
+    """监控商品详情 → 回写 member_shop_watchlist 粉/销（仅该 store_id 已在监控店名单时）。"""
+    if not isinstance(detail, dict):
+        return
+    sid = str(detail.get("shop_id") or detail.get("store_id") or "").strip().lower()
+    if len(sid) != 24:
+        return
+    fans = _parse_cn_num_shop(detail.get("fans_count") or detail.get("store_followers") or 0)
+    sales = _parse_cn_num_shop(
+        detail.get("shop_total_sales") or detail.get("store_sales") or 0
+    )
+    sname = str(detail.get("shop_name") or detail.get("store_name") or "").strip()[:120]
+    if fans <= 0 and sales <= 0 and not sname:
+        return
+    try:
+        from cloud_deploy.cloud_api import database_pg as db
+    except Exception:
+        return
+    with db._conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE member_shop_watchlist
+                SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                    fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                    shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END
+                WHERE store_id = %s
+                """,
+                (sname, fans, fans, sales, sales, sid),
+            )
+            n = cur.rowcount if cur.rowcount is not None else 0
+    if n:
+        print(
+            f"[user-watch] shop-watch metrics from goods_detail store={sid} "
+            f"fans={fans} sales={sales} rows={n}",
+            flush=True,
+        )
 
 
 SHOP_WATCH_MAX_PAGES = max(1, min(80, int(os.environ.get("XHS_SHOP_WATCH_MAX_PAGES") or 80)))
