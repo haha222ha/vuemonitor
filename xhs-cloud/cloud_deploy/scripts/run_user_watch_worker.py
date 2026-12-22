@@ -569,10 +569,55 @@ def _fetch_skus_page(store_id: str, page: int) -> tuple[list[dict], bool, bool]:
     return goods, has_more, False
 
 
-def _fetch_vendor_web_snapshot(store_id: str) -> dict:
-    """会员监控店铺：Web 店铺商品列表全店翻页（含上架时间）+ 店头粉/销。
+def _enrich_shop_metrics_via_goods_detail(out: dict) -> None:
+    """与「监控商品」同源：抽 1 件详情拿 sellerH5 粉/销（fans_count / shop_total_sales）。"""
+    goods = out.get("goods") or []
+    if not goods:
+        return
+    try:
+        from xhs_full_sold_fetch import fetch_sold_detail
+    except Exception as e:
+        print(f"[shop-watch] import fetch_sold_detail fail: {e}", flush=True)
+        return
+    # 最多试 2 件，避免单品风控整店粉销空白
+    for g in goods[:2]:
+        gid = str((g or {}).get("goods_id") or "").strip()
+        if len(gid) != 24:
+            continue
+        try:
+            detail, status, _meta = fetch_sold_detail(gid, engine="api", auto_fallback=ALLOW_FALLBACK)
+        except Exception as e:
+            print(f"[shop-watch] detail fail gid={gid}: {e}", flush=True)
+            continue
+        if status != "ok" or not isinstance(detail, dict):
+            continue
+        fans = _parse_cn_num_shop(detail.get("fans_count") or detail.get("store_followers") or 0)
+        sales = _parse_cn_num_shop(
+            detail.get("shop_total_sales") or detail.get("store_sales") or 0
+        )
+        name = str(detail.get("shop_name") or detail.get("store_name") or "").strip()
+        if fans > 0:
+            out["fans_count"] = fans
+        if sales > 0:
+            out["shop_sales"] = sales
+        if name and not out.get("store_name"):
+            out["store_name"] = name[:120]
+        if fans > 0 or sales > 0:
+            out["metrics_from"] = "goods_detail"
+            print(
+                f"[shop-watch] metrics via goods_detail gid={gid} fans={fans} sales={sales}",
+                flush=True,
+            )
+            return
 
-    对齐 GUI Web /api/store/vs/{shop}/skus；禁止只用首页 INITIAL_STATE 薄抓冒充全店。
+
+def _fetch_vendor_web_snapshot(store_id: str) -> dict:
+    """会员监控店铺：Web 全店列表 + 店头。
+
+    粉销优先级：
+    1) 监控商品同源商品详情 sellerH5（最新）
+    2) vendor/shop StoreIndex（兜底）
+    入库时仅 >0 覆盖，底数由「店铺信息」看板带回，禁止用 0 盖掉。
     """
     sid = str(store_id or "").strip().lower()
     out = _fetch_vendor_header(sid)
@@ -588,7 +633,6 @@ def _fetch_vendor_web_snapshot(store_id: str) -> dict:
             out["catalog_risk"] = True
             print(f"[user-watch] 店铺列表风控 store={sid} page={page}", flush=True)
             break
-        # 任意一页合法响应（含空列表）即视为目录采通，可清掉看板误写粉销
         out["catalog_ok"] = True
         for g in page_goods:
             gid = g["goods_id"]
@@ -602,6 +646,12 @@ def _fetch_vendor_web_snapshot(store_id: str) -> dict:
         if not has_more or not page_goods:
             break
         time.sleep(0.35)
+    # 列表采到货后，用监控商品同款详情刷新粉销
+    if out.get("goods"):
+        try:
+            _enrich_shop_metrics_via_goods_detail(out)
+        except Exception as e:
+            print(f"[shop-watch] enrich metrics fail store={sid}: {e}", flush=True)
     return out
 
 
@@ -670,54 +720,29 @@ def _persist_shop_watch_snap(store_id: str, snap: dict) -> dict:
             g_cnt, new_7d = cur.fetchone() or (0, 0)
             fans = int(snap.get("fans_count") or 0)
             sales = int(snap.get("shop_sales") or 0)
-            # 目录采通后：粉/销以本次店头为准（可为 0），清掉看板预填脏数
-            trust_metrics = bool(snap.get("catalog_ok") or snap.get("header_ok"))
-            if trust_metrics:
-                cur.execute(
-                    """
-                    UPDATE member_shop_watchlist
-                    SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                        fans_count = %s,
-                        shop_sales = %s,
-                        goods_count = %s,
-                        new_7d_count = %s,
-                        last_crawled_at = NOW()
-                    WHERE store_id = %s
-                    """,
-                    (
-                        snap.get("store_name") or "",
-                        fans,
-                        sales,
-                        int(g_cnt or 0),
-                        int(new_7d or 0),
-                        sid,
-                    ),
-                )
-            else:
-                cur.execute(
-                    """
-                    UPDATE member_shop_watchlist
-                    SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                        fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
-                        shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
-                        goods_count = CASE WHEN %s > 0 THEN %s ELSE goods_count END,
-                        new_7d_count = CASE WHEN %s > new_7d_count THEN %s ELSE new_7d_count END,
-                        last_crawled_at = NOW()
-                    WHERE store_id = %s
-                    """,
-                    (
-                        snap.get("store_name") or "",
-                        fans,
-                        fans,
-                        sales,
-                        sales,
-                        int(g_cnt or 0),
-                        int(g_cnt or 0),
-                        int(new_7d or 0),
-                        int(new_7d or 0),
-                        sid,
-                    ),
-                )
+            # 粉销仅 >0 覆盖：底数=店铺信息；最新=商品详情；禁止 0 盖掉看板
+            cur.execute(
+                """
+                UPDATE member_shop_watchlist
+                SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                    fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                    shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                    goods_count = %s,
+                    new_7d_count = %s,
+                    last_crawled_at = NOW()
+                WHERE store_id = %s
+                """,
+                (
+                    snap.get("store_name") or "",
+                    fans,
+                    fans,
+                    sales,
+                    sales,
+                    int(g_cnt or 0),
+                    int(new_7d or 0),
+                    sid,
+                ),
+            )
     return {
         "store_id": sid,
         "goods": len(goods),
@@ -726,6 +751,7 @@ def _persist_shop_watch_snap(store_id: str, snap: dict) -> dict:
         "fans_count": fans,
         "shop_sales": sales,
         "catalog_ok": bool(snap.get("catalog_ok")),
+        "metrics_from": str(snap.get("metrics_from") or ""),
     }
 
 

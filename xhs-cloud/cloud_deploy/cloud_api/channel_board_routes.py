@@ -2831,11 +2831,11 @@ def _lookup_store_board_meta(store_id: str) -> dict[str, Any]:
 
 
 def _merge_shop_watch_meta(body: dict | None, sid: str, store_name: str = "") -> dict[str, Any]:
-    """前端传入字段 + 店铺信息看板回填店名/在售；粉销权威留给 Web 巡检，禁止看板脏数入库。"""
+    """前端传入 +「店铺信息」看板店级粉/销/在售回填（权威底数；巡检再按监控商品同源刷新）。"""
     b = body if isinstance(body, dict) else {}
     meta = {
         "store_name": (store_name or str(b.get("store_name") or b.get("shop_name") or "").strip())[:120],
-        # 仅信请求体明确店粉/店销；禁止 store_sold（常为单品销量）
+        # 禁止 store_sold（单品销量）；店粉店销用看板 fans_count / shop_sales(_n)
         "fans_count": _parse_shop_int(
             b.get("fans_count") if b.get("fans_count") is not None else b.get("store_fans")
         ),
@@ -2849,7 +2849,10 @@ def _merge_shop_watch_meta(body: dict | None, sid: str, store_name: str = "") ->
     if board:
         if not meta["store_name"]:
             meta["store_name"] = str(board.get("store_name") or "")[:120]
-        # 看板只补在售/上新数量；粉销必须等巡检，避免 98/61 这类脏预填
+        if meta["fans_count"] <= 0:
+            meta["fans_count"] = int(board.get("fans_count") or 0)
+        if meta["shop_sales"] <= 0:
+            meta["shop_sales"] = int(board.get("shop_sales") or 0)
         if meta["goods_count"] <= 0:
             meta["goods_count"] = int(board.get("goods_count") or 0)
         if meta["new_7d_count"] <= 0:
@@ -2951,47 +2954,20 @@ def _persist_shop_watch_from_snap(store_id: str, snap: dict[str, Any]) -> dict[s
             fans = _parse_shop_int(snap.get("fans_count"))
             sales = _parse_shop_int(snap.get("shop_sales"))
             sname = str(snap.get("store_name") or "").strip()[:120]
-            # 目录/店头采通后允许写 0，清掉「看板预填」脏粉销（例：98/61）
-            trust_metrics = bool(snap.get("catalog_ok") or snap.get("header_ok"))
-            if trust_metrics:
-                cur.execute(
-                    """
-                    UPDATE member_shop_watchlist
-                    SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                        fans_count = %s,
-                        shop_sales = %s,
-                        goods_count = %s,
-                        new_7d_count = %s,
-                        last_crawled_at = NOW()
-                    WHERE store_id = %s
-                    """,
-                    (sname, fans, sales, int(g_cnt or 0), int(new_7d or 0), sid),
-                )
-            else:
-                cur.execute(
-                    """
-                    UPDATE member_shop_watchlist
-                    SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                        fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
-                        shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
-                        goods_count = CASE WHEN %s > 0 THEN %s ELSE goods_count END,
-                        new_7d_count = CASE WHEN %s > new_7d_count THEN %s ELSE new_7d_count END,
-                        last_crawled_at = NOW()
-                    WHERE store_id = %s
-                    """,
-                    (
-                        sname,
-                        fans,
-                        fans,
-                        sales,
-                        sales,
-                        int(g_cnt or 0),
-                        int(g_cnt or 0),
-                        int(new_7d or 0),
-                        int(new_7d or 0),
-                        sid,
-                    ),
-                )
+            # 粉销：仅 >0 覆盖（底数来自店铺信息；最新来自监控商品同源详情）。禁止用 0 盖掉看板数。
+            cur.execute(
+                """
+                UPDATE member_shop_watchlist
+                SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                    fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                    shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                    goods_count = %s,
+                    new_7d_count = %s,
+                    last_crawled_at = NOW()
+                WHERE store_id = %s
+                """,
+                (sname, fans, fans, sales, sales, int(g_cnt or 0), int(new_7d or 0), sid),
+            )
     return {
         "store_id": sid,
         "goods": len(goods),
@@ -3144,9 +3120,49 @@ def _bg_scan_shop_watch_sids(sids: list[str]) -> None:
         time.sleep(1.2)
 
 
-def _sync_refresh_shop_watch(store_id: str) -> dict[str, Any]:
-    """单店同步：seed 底账 → Web 全店列表 → 写快照（展开空列表/行内拉取用）。"""
+def _apply_store_board_metrics_to_watch(store_id: str) -> dict[str, Any]:
+    """把「店铺信息」粉/销/在售底数写入监控店表（仅 >0 覆盖）。"""
     sid = str(store_id or "").strip().lower()
+    board = _lookup_store_board_meta(sid)
+    if not board:
+        return {}
+    from cloud_deploy.cloud_api import database_pg as db
+
+    try:
+        with db._conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE member_shop_watchlist
+                    SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                        fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                        shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                        goods_count = CASE WHEN %s > 0 AND goods_count <= 0 THEN %s ELSE goods_count END,
+                        new_7d_count = CASE WHEN %s > 0 THEN %s ELSE new_7d_count END
+                    WHERE store_id = %s
+                    """,
+                    (
+                        board.get("store_name") or "",
+                        int(board.get("fans_count") or 0),
+                        int(board.get("fans_count") or 0),
+                        int(board.get("shop_sales") or 0),
+                        int(board.get("shop_sales") or 0),
+                        int(board.get("goods_count") or 0),
+                        int(board.get("goods_count") or 0),
+                        int(board.get("new_7d_count") or 0),
+                        int(board.get("new_7d_count") or 0),
+                        sid,
+                    ),
+                )
+    except Exception:
+        pass
+    return board
+
+
+def _sync_refresh_shop_watch(store_id: str) -> dict[str, Any]:
+    """单店同步：店铺信息底数 → seed → Web 全店列表 + 监控商品同源粉销 → 写快照。"""
+    sid = str(store_id or "").strip().lower()
+    board = _apply_store_board_metrics_to_watch(sid)
     seed_meta: dict[str, Any] = {}
     try:
         seed_meta = _seed_shop_watch_from_board(sid)
@@ -3160,6 +3176,8 @@ def _sync_refresh_shop_watch(store_id: str) -> dict[str, Any]:
             "store_id": sid,
             "error": f"fetch_import:{e}"[:160],
             "seeded": int(seed_meta.get("seeded") or 0),
+            "fans_count": int((board or {}).get("fans_count") or 0),
+            "shop_sales": int((board or {}).get("shop_sales") or 0),
         }
     try:
         snap = _fetch_vendor_web_snapshot(sid)
@@ -3169,10 +3187,15 @@ def _sync_refresh_shop_watch(store_id: str) -> dict[str, Any]:
             "store_id": sid,
             "error": f"crawl:{e}"[:160],
             "seeded": int(seed_meta.get("seeded") or 0),
+            "fans_count": int((board or {}).get("fans_count") or 0),
+            "shop_sales": int((board or {}).get("shop_sales") or 0),
         }
     if not isinstance(snap, dict):
         snap = {}
     meta = _persist_shop_watch_from_snap(sid, snap)
+    # 响应粉销：本次采到用采到的，否则回落店铺信息底数
+    fans = int(meta.get("fans_count") or 0) or int((board or {}).get("fans_count") or 0)
+    sales = int(meta.get("shop_sales") or 0) or int((board or {}).get("shop_sales") or 0)
     return {
         "ok": True,
         "store_id": sid,
@@ -3180,11 +3203,12 @@ def _sync_refresh_shop_watch(store_id: str) -> dict[str, Any]:
         "goods": int(meta.get("goods") or 0),
         "goods_count": int(meta.get("goods_count") or 0),
         "new_7d_count": int(meta.get("new_7d_count") or 0),
-        "fans_count": int(meta.get("fans_count") or 0),
-        "shop_sales": int(meta.get("shop_sales") or 0),
+        "fans_count": fans,
+        "shop_sales": sales,
         "catalog_ok": bool(meta.get("catalog_ok")),
         "header_ok": bool(snap.get("header_ok")),
         "catalog_risk": bool(snap.get("catalog_risk")),
+        "metrics_from": str(snap.get("metrics_from") or ("store_board" if board else "")),
     }
 
 
@@ -3221,8 +3245,7 @@ def member_shop_watchlist_list(request: Request):
         }
         for r in rows
     ]
-    # 在售数以私有快照实数为准（禁止看板预填「在售=7」却展开空表）
-    # 店名缺省才用看板补；粉销不从看板回填入库（易脏，等 Web 巡检）
+    # 粉/销/店名缺则从「店铺信息」带回；在售：有快照用实数，无快照用看板 goods_n 作底
     try:
         with db._conn() as c:
             with c.cursor() as cur:
@@ -3233,29 +3256,55 @@ def member_shop_watchlist_list(request: Request):
                         (sid,),
                     )
                     snap_n = int((cur.fetchone() or (0,))[0] or 0)
-                    it["goods_count"] = snap_n
-                    need_name = not (it.get("store_name") or "").strip()
-                    if need_name:
-                        board = _lookup_store_board_meta(sid)
-                        if board.get("store_name"):
+                    board = _lookup_store_board_meta(sid) if (
+                        not (it.get("store_name") or "").strip()
+                        or int(it.get("fans_count") or 0) <= 0
+                        or int(it.get("shop_sales") or 0) <= 0
+                        or snap_n <= 0
+                    ) else {}
+                    if board:
+                        if not (it.get("store_name") or "").strip() and board.get("store_name"):
                             it["store_name"] = str(board.get("store_name") or "")[:120]
-                            cur.execute(
-                                """
-                                UPDATE member_shop_watchlist
-                                SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                                    goods_count = %s
-                                WHERE user_id = %s AND store_id = %s
-                                """,
-                                (it["store_name"], snap_n, uid, sid),
-                            )
-                            continue
+                        if int(it.get("fans_count") or 0) <= 0 and int(board.get("fans_count") or 0) > 0:
+                            it["fans_count"] = int(board["fans_count"])
+                        if int(it.get("shop_sales") or 0) <= 0 and int(board.get("shop_sales") or 0) > 0:
+                            it["shop_sales"] = int(board["shop_sales"])
+                        if int(it.get("new_7d_count") or 0) <= 0 and int(board.get("new_7d_count") or 0) > 0:
+                            it["new_7d_count"] = int(board["new_7d_count"])
+                    # 有快照 → 在售=实数；无快照 → 保留/补看板在售底数
+                    if snap_n > 0:
+                        it["goods_count"] = snap_n
+                    elif int(it.get("goods_count") or 0) <= 0 and board:
+                        it["goods_count"] = int(board.get("goods_count") or 0)
                     cur.execute(
                         """
                         UPDATE member_shop_watchlist
-                        SET goods_count = %s
+                        SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                            fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                            shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                            goods_count = CASE
+                              WHEN %s > 0 THEN %s
+                              WHEN %s > 0 THEN %s
+                              ELSE goods_count
+                            END,
+                            new_7d_count = CASE WHEN %s > 0 THEN %s ELSE new_7d_count END
                         WHERE user_id = %s AND store_id = %s
                         """,
-                        (snap_n, uid, sid),
+                        (
+                            it.get("store_name") or "",
+                            int(it.get("fans_count") or 0),
+                            int(it.get("fans_count") or 0),
+                            int(it.get("shop_sales") or 0),
+                            int(it.get("shop_sales") or 0),
+                            snap_n,
+                            snap_n,
+                            int(it.get("goods_count") or 0),
+                            int(it.get("goods_count") or 0),
+                            int(it.get("new_7d_count") or 0),
+                            int(it.get("new_7d_count") or 0),
+                            uid,
+                            sid,
+                        ),
                     )
     except Exception:
         pass
@@ -3396,11 +3445,10 @@ def member_shop_watchlist_run_today(request: Request):
             sids = [str(r[0]).strip().lower() for r in (cur.fetchall() or []) if r and r[0]]
     if not sids:
         return JSONResponse({"ok": False, "error": "当前没有监控店铺"}, status_code=400, headers=_NO_STORE)
-    # 只补店名；粉/销/在售一律等 Web 巡检写回，禁止看板脏预填抢先盖表
+    # 先从「店铺信息」带回粉/销/在售底数，再后台：全店列表 + 监控商品同源详情刷新粉销
     for sid in sids:
         board = _lookup_store_board_meta(sid)
-        name = str((board or {}).get("store_name") or "").strip()
-        if not name:
+        if not board:
             continue
         try:
             with db._conn() as c:
@@ -3408,10 +3456,26 @@ def member_shop_watchlist_run_today(request: Request):
                     cur.execute(
                         """
                         UPDATE member_shop_watchlist
-                        SET store_name = COALESCE(NULLIF(%s, ''), store_name)
+                        SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                            fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                            shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                            goods_count = CASE WHEN %s > 0 THEN %s ELSE goods_count END,
+                            new_7d_count = CASE WHEN %s > 0 THEN %s ELSE new_7d_count END
                         WHERE user_id = %s AND store_id = %s
                         """,
-                        (name, uid, sid),
+                        (
+                            board.get("store_name") or "",
+                            int(board.get("fans_count") or 0),
+                            int(board.get("fans_count") or 0),
+                            int(board.get("shop_sales") or 0),
+                            int(board.get("shop_sales") or 0),
+                            int(board.get("goods_count") or 0),
+                            int(board.get("goods_count") or 0),
+                            int(board.get("new_7d_count") or 0),
+                            int(board.get("new_7d_count") or 0),
+                            uid,
+                            sid,
+                        ),
                     )
         except Exception:
             pass
@@ -3429,7 +3493,7 @@ def member_shop_watchlist_run_today(request: Request):
             "n": len(sids),
             "manual_run_done_today": True,
             "manual_run_at": now_s,
-            "message": f"已触发 {len(sids)} 家店铺巡检（后台拉取中，约 10–30 秒后点刷新；单店也可点「拉取」）",
+            "message": f"已触发 {len(sids)} 家：已带店铺信息粉销，后台拉全店列表并刷新最新粉销",
         },
         headers=_NO_STORE,
     )
