@@ -2696,12 +2696,26 @@ def _ensure_shop_watch_tables():
                     title TEXT DEFAULT '',
                     price NUMERIC(12,2) DEFAULT 0,
                     sold BIGINT DEFAULT 0,
+                    shelf_time TEXT DEFAULT '',
+                    image_url TEXT DEFAULT '',
                     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     PRIMARY KEY (store_id, goods_id)
                 )
             """)
+            try:
+                cur.execute(
+                    "ALTER TABLE shop_goods_snapshot ADD COLUMN IF NOT EXISTS shelf_time TEXT DEFAULT ''"
+                )
+                cur.execute(
+                    "ALTER TABLE shop_goods_snapshot ADD COLUMN IF NOT EXISTS image_url TEXT DEFAULT ''"
+                )
+            except Exception:
+                pass
             cur.execute("CREATE INDEX IF NOT EXISTS idx_sgs_store_first ON shop_goods_snapshot (store_id, first_seen_at DESC)")
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sgs_store_shelf ON shop_goods_snapshot (store_id, shelf_time DESC)"
+            )
     _SHOP_WATCH_TABLE_READY = True
 
 
@@ -2871,13 +2885,25 @@ def _shop_manual_done_today(user_id: int) -> tuple[bool, str]:
 
 
 def _persist_shop_watch_from_snap(store_id: str, snap: dict[str, Any]) -> dict[str, Any]:
-    """把 Web 店铺快照写入 shop_goods_snapshot + 回写 member_shop_watchlist 指标。"""
+    """Web 全店列表写入 shop_goods_snapshot（含上架时间/主图）+ 回写店表。
+
+    sold 以当次为准覆盖（禁止 GREATEST）；上新优先按 shelf_time 近 7 日。
+    """
     sid = str(store_id or "").strip().lower()
     goods = snap.get("goods") or []
     from cloud_deploy.cloud_api import database_pg as db
 
     with db._conn() as c:
         with c.cursor() as cur:
+            try:
+                cur.execute(
+                    "ALTER TABLE shop_goods_snapshot ADD COLUMN IF NOT EXISTS shelf_time TEXT DEFAULT ''"
+                )
+                cur.execute(
+                    "ALTER TABLE shop_goods_snapshot ADD COLUMN IF NOT EXISTS image_url TEXT DEFAULT ''"
+                )
+            except Exception:
+                pass
             for g in goods:
                 if not isinstance(g, dict):
                     continue
@@ -2886,12 +2912,15 @@ def _persist_shop_watch_from_snap(store_id: str, snap: dict[str, Any]) -> dict[s
                     continue
                 cur.execute(
                     """
-                    INSERT INTO shop_goods_snapshot (store_id, goods_id, title, price, sold, first_seen_at, last_seen_at)
-                    VALUES (%s, %s, %s, %s, %s, NOW(), NOW())
+                    INSERT INTO shop_goods_snapshot
+                      (store_id, goods_id, title, price, sold, shelf_time, image_url, first_seen_at, last_seen_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
                     ON CONFLICT (store_id, goods_id) DO UPDATE
                     SET title = COALESCE(NULLIF(EXCLUDED.title, ''), shop_goods_snapshot.title),
                         price = CASE WHEN EXCLUDED.price > 0 THEN EXCLUDED.price ELSE shop_goods_snapshot.price END,
-                        sold = GREATEST(shop_goods_snapshot.sold, EXCLUDED.sold),
+                        sold = EXCLUDED.sold,
+                        shelf_time = COALESCE(NULLIF(EXCLUDED.shelf_time, ''), shop_goods_snapshot.shelf_time),
+                        image_url = COALESCE(NULLIF(EXCLUDED.image_url, ''), shop_goods_snapshot.image_url),
                         last_seen_at = NOW()
                     """,
                     (
@@ -2900,12 +2929,20 @@ def _persist_shop_watch_from_snap(store_id: str, snap: dict[str, Any]) -> dict[s
                         str(g.get("title") or "")[:120],
                         float(g.get("price") or 0),
                         int(g.get("sold") or 0),
+                        str(g.get("shelf_time") or "")[:32],
+                        str(g.get("image_url") or "")[:500],
                     ),
                 )
             cur.execute(
                 """
                 SELECT COUNT(*),
-                       COUNT(*) FILTER (WHERE first_seen_at >= NOW() - INTERVAL '7 days')
+                       COUNT(*) FILTER (
+                         WHERE CASE
+                           WHEN shelf_time IS NOT NULL AND length(trim(shelf_time)) >= 10
+                             THEN left(trim(shelf_time), 10)::date >= (CURRENT_DATE - 7)
+                           ELSE first_seen_at >= NOW() - INTERVAL '7 days'
+                         END
+                       )
                 FROM shop_goods_snapshot
                 WHERE store_id = %s
                 """,
@@ -2921,7 +2958,7 @@ def _persist_shop_watch_from_snap(store_id: str, snap: dict[str, Any]) -> dict[s
                 SET store_name = COALESCE(NULLIF(%s, ''), store_name),
                     fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
                     shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
-                    goods_count = GREATEST(%s, goods_count),
+                    goods_count = %s,
                     new_7d_count = %s,
                     last_crawled_at = NOW()
                 WHERE store_id = %s
@@ -3245,42 +3282,175 @@ def member_shop_watchlist_delete(request: Request, store_id: str):
     return JSONResponse({"ok": True, "store_id": sid}, headers=_NO_STORE)
 
 
+def _shop_watch_schedule_path() -> str:
+    from cloud_deploy.cloud_api.config import get_settings
+
+    root = get_settings().xhs_data_dir or "/opt/xhs-cloud/data"
+    d = os.path.join(root, "web_bf")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        d = "/tmp"
+        os.makedirs(d, exist_ok=True)
+    return os.path.join(d, "shop_watch_schedule.json")
+
+
+def _read_shop_watch_schedule() -> dict[str, Any]:
+    p = _shop_watch_schedule_path()
+    default = {"enabled": True, "hhmm": "06:00"}
+    if not os.path.isfile(p):
+        return dict(default)
+    try:
+        raw = json.loads(open(p, encoding="utf-8").read())
+        if not isinstance(raw, dict):
+            return dict(default)
+        out = dict(default)
+        if "enabled" in raw:
+            out["enabled"] = bool(raw.get("enabled"))
+        hhmm = str(raw.get("hhmm") or "").strip()
+        if len(hhmm) >= 4 and ":" in hhmm:
+            out["hhmm"] = hhmm[:5]
+        return out
+    except Exception:
+        return dict(default)
+
+
+@router.api_route("/api/v1/member/shop-watchlist/schedule", methods=["GET", "POST"])
+@router.api_route("/channel/api/v1/member/shop-watchlist/schedule", methods=["GET", "POST"])
+async def member_shop_watchlist_schedule(request: Request):
+    """监控店铺定时（独立于监控商品 schedule）：自动拉 Web 全店列表发现上新。"""
+    _resolve_watch_uid(request)
+    if request.method == "GET":
+        sch = _read_shop_watch_schedule()
+        return JSONResponse({"ok": True, **sch}, headers=_NO_STORE)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    cur = _read_shop_watch_schedule()
+    if "enabled" in body:
+        cur["enabled"] = bool(body.get("enabled"))
+    hhmm = str(body.get("hhmm") or body.get("time") or "").strip()
+    if len(hhmm) >= 4 and ":" in hhmm:
+        cur["hhmm"] = hhmm[:5]
+    cur["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with open(_shop_watch_schedule_path(), "w", encoding="utf-8") as f:
+            json.dump(cur, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"定时保存失败: {e}") from e
+    return JSONResponse({"ok": True, **cur}, headers=_NO_STORE)
+
+
 @router.get("/api/v1/member/shop-watchlist/{store_id}/goods")
 @router.get("/channel/api/v1/member/shop-watchlist/{store_id}/goods")
 def member_shop_watchlist_goods(request: Request, store_id: str):
-    """查看指定监控店铺的商品快照与近期上新列表。"""
+    """展开区：Web 店铺商品列表快照（分页；含上架时间）。"""
     uid = _resolve_watch_uid(request)
     _ensure_shop_watch_tables()
     sid = str(store_id or "").strip().lower()
+    try:
+        offset = max(0, int(request.query_params.get("offset") or 0))
+    except Exception:
+        offset = 0
+    try:
+        limit = max(1, min(100, int(request.query_params.get("limit") or 50)))
+    except Exception:
+        limit = 50
+    sort = str(request.query_params.get("sort") or "shelf_time").strip().lower()
+    order_sql = {
+        "shelf_time": "shelf_time DESC NULLS LAST, last_seen_at DESC",
+        "sold": "sold DESC, last_seen_at DESC",
+        "first_seen": "first_seen_at DESC",
+        "price": "price DESC",
+    }.get(sort, "shelf_time DESC NULLS LAST, last_seen_at DESC")
     from cloud_deploy.cloud_api import database_pg as db
+    from cloud_deploy.cloud_api.member_watch_metrics import MAX_MEMBER_WATCHLIST
+
     with db._conn() as c:
         with c.cursor() as cur:
-            cur.execute("SELECT 1 FROM member_shop_watchlist WHERE user_id = %s AND store_id = %s", (uid, sid))
+            cur.execute(
+                "SELECT 1 FROM member_shop_watchlist WHERE user_id = %s AND store_id = %s",
+                (uid, sid),
+            )
             if not cur.fetchone():
                 raise HTTPException(status_code=404, detail="该店铺不在你的监控列表中")
+            cur.execute("SELECT COUNT(*) FROM shop_goods_snapshot WHERE store_id = %s", (sid,))
+            total = int((cur.fetchone() or (0,))[0] or 0)
             cur.execute(
-                """
-                SELECT goods_id, title, price, sold, first_seen_at, last_seen_at
+                f"""
+                SELECT goods_id, title, price, sold,
+                       COALESCE(shelf_time, ''), COALESCE(image_url, ''),
+                       first_seen_at, last_seen_at
                 FROM shop_goods_snapshot
                 WHERE store_id = %s
-                ORDER BY first_seen_at DESC, sold DESC
-                LIMIT 200
+                ORDER BY {order_sql}
+                OFFSET %s LIMIT %s
                 """,
-                (sid,),
+                (sid, offset, limit),
             )
             rows = cur.fetchall() or []
+            # 本页是否已在「监控商品」
+            gids = [str(r[0]) for r in rows if r and r[0]]
+            watched: set[str] = set()
+            max_items = MAX_MEMBER_WATCHLIST
+            used = 0
+            remaining = MAX_MEMBER_WATCHLIST
+            try:
+                if hasattr(db, "list_member_watchlist_page"):
+                    page = db.list_member_watchlist_page(uid, offset=0, limit=MAX_MEMBER_WATCHLIST)
+                    for it in page.get("items") or []:
+                        if isinstance(it, dict):
+                            wg = str(it.get("goods_id") or "").strip()
+                            if len(wg) == 24:
+                                watched.add(wg)
+                    max_items = int(page.get("max_items") or MAX_MEMBER_WATCHLIST)
+                    used = int(page.get("total") or len(watched))
+                    remaining = int(page.get("remaining") if page.get("remaining") is not None else max(0, max_items - used))
+                elif hasattr(db, "list_member_watchlist"):
+                    wl = db.list_member_watchlist(uid, limit=MAX_MEMBER_WATCHLIST) or []
+                    for it in wl:
+                        if isinstance(it, dict):
+                            wg = str(it.get("goods_id") or "").strip()
+                            if len(wg) == 24:
+                                watched.add(wg)
+                    used = len(watched)
+                    remaining = max(0, max_items - used)
+            except Exception:
+                pass
+            _ = gids  # 本页 ids 已在 rows；watched 用全量名单标记「已监控」
     items = [
         {
             "goods_id": r[0],
             "title": r[1] or "",
             "price": float(r[2] or 0),
+            "deal_price": float(r[2] or 0),
             "sold": int(r[3] or 0),
-            "first_seen_at": r[4].isoformat() if r[4] else "",
-            "last_seen_at": r[5].isoformat() if r[5] else "",
+            "sold_num": int(r[3] or 0),
+            "shelf_time": r[4] or "",
+            "image_url": r[5] or "",
+            "first_seen_at": r[6].isoformat() if r[6] else "",
+            "last_seen_at": r[7].isoformat() if r[7] else "",
+            "watched": str(r[0]) in watched,
         }
         for r in rows
     ]
-    return JSONResponse({"ok": True, "store_id": sid, "items": items}, headers=_NO_STORE)
+    return JSONResponse(
+        {
+            "ok": True,
+            "store_id": sid,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "items": items,
+            "watch_max_items": max_items,
+            "watch_used": used,
+            "watch_remaining": remaining,
+        },
+        headers=_NO_STORE,
+    )
 
 
 @router.post("/channel/logout")
