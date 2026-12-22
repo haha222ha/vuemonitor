@@ -3121,7 +3121,7 @@ def _bg_scan_shop_watch_sids(sids: list[str]) -> None:
 
 
 def _apply_store_board_metrics_to_watch(store_id: str) -> dict[str, Any]:
-    """把「店铺信息」粉/销/在售底数写入监控店表（仅 >0 覆盖）。"""
+    """把「店铺信息」粉/销写入监控店表：看板更大则升级（修 98→1575 这类滞后）。"""
     sid = str(store_id or "").strip().lower()
     board = _lookup_store_board_meta(sid)
     if not board:
@@ -3135,10 +3135,10 @@ def _apply_store_board_metrics_to_watch(store_id: str) -> dict[str, Any]:
                     """
                     UPDATE member_shop_watchlist
                     SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                        fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
-                        shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
-                        goods_count = CASE WHEN %s > 0 AND goods_count <= 0 THEN %s ELSE goods_count END,
-                        new_7d_count = CASE WHEN %s > 0 THEN %s ELSE new_7d_count END
+                        fans_count = CASE WHEN %s > fans_count THEN %s ELSE fans_count END,
+                        shop_sales = CASE WHEN %s > shop_sales THEN %s ELSE shop_sales END,
+                        goods_count = CASE WHEN %s > goods_count THEN %s ELSE goods_count END,
+                        new_7d_count = CASE WHEN %s > new_7d_count THEN %s ELSE new_7d_count END
                     WHERE store_id = %s
                     """,
                     (
@@ -3256,38 +3256,37 @@ def member_shop_watchlist_list(request: Request):
                         (sid,),
                     )
                     snap_n = int((cur.fetchone() or (0,))[0] or 0)
-                    board = _lookup_store_board_meta(sid) if (
-                        not (it.get("store_name") or "").strip()
-                        or int(it.get("fans_count") or 0) <= 0
-                        or int(it.get("shop_sales") or 0) <= 0
-                        or snap_n <= 0
-                    ) else {}
+                    board = _lookup_store_board_meta(sid)
                     if board:
                         if not (it.get("store_name") or "").strip() and board.get("store_name"):
                             it["store_name"] = str(board.get("store_name") or "")[:120]
-                        if int(it.get("fans_count") or 0) <= 0 and int(board.get("fans_count") or 0) > 0:
-                            it["fans_count"] = int(board["fans_count"])
-                        if int(it.get("shop_sales") or 0) <= 0 and int(board.get("shop_sales") or 0) > 0:
-                            it["shop_sales"] = int(board["shop_sales"])
-                        if int(it.get("new_7d_count") or 0) <= 0 and int(board.get("new_7d_count") or 0) > 0:
-                            it["new_7d_count"] = int(board["new_7d_count"])
-                    # 有快照 → 在售=实数；无快照 → 保留/补看板在售底数
+                        # 看板更大则升级（修滞后旧数 98/61 → 1575/2.9万）
+                        bf = int(board.get("fans_count") or 0)
+                        bs = int(board.get("shop_sales") or 0)
+                        if bf > int(it.get("fans_count") or 0):
+                            it["fans_count"] = bf
+                        if bs > int(it.get("shop_sales") or 0):
+                            it["shop_sales"] = bs
+                        bn7 = int(board.get("new_7d_count") or 0)
+                        if bn7 > int(it.get("new_7d_count") or 0):
+                            it["new_7d_count"] = bn7
+                    # 有快照 → 在售=实数；无快照 → 看板在售可升级
                     if snap_n > 0:
                         it["goods_count"] = snap_n
-                    elif int(it.get("goods_count") or 0) <= 0 and board:
+                    elif board and int(board.get("goods_count") or 0) > int(it.get("goods_count") or 0):
                         it["goods_count"] = int(board.get("goods_count") or 0)
                     cur.execute(
                         """
                         UPDATE member_shop_watchlist
                         SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                            fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
-                            shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                            fans_count = CASE WHEN %s > fans_count THEN %s ELSE fans_count END,
+                            shop_sales = CASE WHEN %s > shop_sales THEN %s ELSE shop_sales END,
                             goods_count = CASE
                               WHEN %s > 0 THEN %s
-                              WHEN %s > 0 THEN %s
+                              WHEN %s > goods_count THEN %s
                               ELSE goods_count
                             END,
-                            new_7d_count = CASE WHEN %s > 0 THEN %s ELSE new_7d_count END
+                            new_7d_count = CASE WHEN %s > new_7d_count THEN %s ELSE new_7d_count END
                         WHERE user_id = %s AND store_id = %s
                         """,
                         (
