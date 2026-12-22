@@ -401,7 +401,7 @@ def _apply_store_index_metrics(out: dict, store_index: dict) -> None:
         if name:
             out["store_name"] = name[:120]
 
-    # 店粉：fansAmount 优先；sellerInfo.fansCount 仅当 >0；禁止把笔记号 brand.fansNum 当店粉
+    # 店粉：与商品详情页一致。fansAmount → fansCount → brand.fansNum（个店页常见，例 1575）
     if not out.get("fans_count"):
         for src in (seller, popup, brand):
             n = _parse_cn_num_shop(
@@ -411,15 +411,16 @@ def _apply_store_index_metrics(out: dict, store_index: dict) -> None:
                 out["fans_count"] = n
                 break
         if not out.get("fans_count"):
-            n = _parse_cn_num_shop(seller.get("fansCount"))
-            if n > 0:
-                out["fans_count"] = n
-            elif not out.get("fans_count"):
-                n = _parse_cn_num_shop(popup.get("fansCount"))
+            for n in (
+                _parse_cn_num_shop(seller.get("fansCount")),
+                _parse_cn_num_shop(popup.get("fansCount")),
+                _parse_cn_num_shop(brand.get("fansNum") or brand.get("fans_num")),
+            ):
                 if n > 0:
                     out["fans_count"] = n
+                    break
 
-    # 店销：salesVolume / salesCount；禁止商品 soldQuantity
+    # 店销：salesVolume / salesCount；禁止商品树 soldQuantity。缺则留给商品详情 sellerH5
     if not out.get("shop_sales"):
         for src in (seller, popup, brand):
             n = _parse_cn_num_shop(
@@ -570,7 +571,7 @@ def _fetch_skus_page(store_id: str, page: int) -> tuple[list[dict], bool, bool]:
 
 
 def _enrich_shop_metrics_via_goods_detail(out: dict) -> None:
-    """与「监控商品」同源：抽 1 件详情拿 sellerH5 粉/销（fans_count / shop_total_sales）。"""
+    """权威粉销 = 商品详情页 sellerH5（与监控商品同源），例：粉丝 1575 / 已售 2.9万。"""
     goods = out.get("goods") or []
     if not goods:
         return
@@ -579,17 +580,31 @@ def _enrich_shop_metrics_via_goods_detail(out: dict) -> None:
     except Exception as e:
         print(f"[shop-watch] import fetch_sold_detail fail: {e}", flush=True)
         return
-    # 最多试 2 件，避免单品风控整店粉销空白
-    for g in goods[:2]:
+    # 店头粉销值得降级链；api 461 时走 drissionpage（云端有 Cookie 时常通）
+    engines = ("api", "drissionpage") if ALLOW_FALLBACK else ("api", "drissionpage")
+    for g in goods[:3]:
         gid = str((g or {}).get("goods_id") or "").strip()
         if len(gid) != 24:
             continue
-        try:
-            detail, status, _meta = fetch_sold_detail(gid, engine="api", auto_fallback=ALLOW_FALLBACK)
-        except Exception as e:
-            print(f"[shop-watch] detail fail gid={gid}: {e}", flush=True)
-            continue
-        if status != "ok" or not isinstance(detail, dict):
+        detail = None
+        status = "fail"
+        for eng in engines:
+            try:
+                detail, status, meta = fetch_sold_detail(
+                    gid, engine=eng, auto_fallback=False
+                )
+            except Exception as e:
+                print(f"[shop-watch] detail fail gid={gid} eng={eng}: {e}", flush=True)
+                continue
+            if status == "ok" and isinstance(detail, dict):
+                break
+            print(
+                f"[shop-watch] detail {status} gid={gid} eng={eng} "
+                f"msg={(meta or {}).get('message', '')[:80]}",
+                flush=True,
+            )
+            detail = None
+        if not isinstance(detail, dict):
             continue
         fans = _parse_cn_num_shop(detail.get("fans_count") or detail.get("store_followers") or 0)
         sales = _parse_cn_num_shop(
@@ -600,7 +615,7 @@ def _enrich_shop_metrics_via_goods_detail(out: dict) -> None:
             out["fans_count"] = fans
         if sales > 0:
             out["shop_sales"] = sales
-        if name and not out.get("store_name"):
+        if name:
             out["store_name"] = name[:120]
         if fans > 0 or sales > 0:
             out["metrics_from"] = "goods_detail"
