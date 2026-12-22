@@ -627,18 +627,26 @@ def _enrich_shop_metrics_via_goods_detail(out: dict) -> None:
 
 
 def _fetch_vendor_web_snapshot(store_id: str) -> dict:
-    """会员监控店铺：Web 全店列表 + 店头。
+    """会员监控店铺：只采 Web 全店商品列表（上架时间）。
 
-    粉销优先级：
-    1) 监控商品同源商品详情 sellerH5（最新）
-    2) vendor/shop StoreIndex（兜底）
-    入库时仅 >0 覆盖，底数由「店铺信息」看板带回，禁止用 0 盖掉。
+    写死：列表巡检不改店粉/店销（粉销来自「店铺信息」；最新粉销走监控商品详情另路）。
     """
     sid = str(store_id or "").strip().lower()
-    out = _fetch_vendor_header(sid)
-    out["goods"] = []
-    out["catalog_ok"] = False
-    out["catalog_risk"] = False
+    out: dict = {
+        "store_name": "",
+        "fans_count": 0,
+        "shop_sales": 0,
+        "goods": [],
+        "catalog_ok": False,
+        "catalog_risk": False,
+    }
+    # 仅取店名，不把 header 粉销写入 snap（避免列表巡检改粉销）
+    try:
+        hdr = _fetch_vendor_header(sid)
+        if isinstance(hdr, dict) and hdr.get("store_name"):
+            out["store_name"] = str(hdr.get("store_name") or "")[:120]
+    except Exception:
+        pass
     seen: set[str] = set()
     for page in range(SHOP_WATCH_MAX_PAGES):
         if _STOP:
@@ -661,12 +669,6 @@ def _fetch_vendor_web_snapshot(store_id: str) -> dict:
         if not has_more or not page_goods:
             break
         time.sleep(0.35)
-    # 列表采到货后，用监控商品同款详情刷新粉销
-    if out.get("goods"):
-        try:
-            _enrich_shop_metrics_via_goods_detail(out)
-        except Exception as e:
-            print(f"[shop-watch] enrich metrics fail store={sid}: {e}", flush=True)
     return out
 
 
@@ -733,15 +735,11 @@ def _persist_shop_watch_snap(store_id: str, snap: dict) -> dict:
                 (sid,),
             )
             g_cnt, new_7d = cur.fetchone() or (0, 0)
-            fans = int(snap.get("fans_count") or 0)
-            sales = int(snap.get("shop_sales") or 0)
-            # 粉销仅 >0 覆盖：底数=店铺信息；最新=商品详情；禁止 0 盖掉看板
+            # Web 列表巡检：只回写在售/上新/巡检时间；店粉店销保持不动
             cur.execute(
                 """
                 UPDATE member_shop_watchlist
                 SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                    fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
-                    shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
                     goods_count = %s,
                     new_7d_count = %s,
                     last_crawled_at = NOW()
@@ -749,10 +747,6 @@ def _persist_shop_watch_snap(store_id: str, snap: dict) -> dict:
                 """,
                 (
                     snap.get("store_name") or "",
-                    fans,
-                    fans,
-                    sales,
-                    sales,
                     int(g_cnt or 0),
                     int(new_7d or 0),
                     sid,
@@ -763,10 +757,7 @@ def _persist_shop_watch_snap(store_id: str, snap: dict) -> dict:
         "goods": len(goods),
         "goods_count": int(g_cnt or 0),
         "new_7d_count": int(new_7d or 0),
-        "fans_count": fans,
-        "shop_sales": sales,
         "catalog_ok": bool(snap.get("catalog_ok")),
-        "metrics_from": str(snap.get("metrics_from") or ""),
     }
 
 

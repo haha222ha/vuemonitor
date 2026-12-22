@@ -2951,30 +2951,24 @@ def _persist_shop_watch_from_snap(store_id: str, snap: dict[str, Any]) -> dict[s
                 (sid,),
             )
             g_cnt, new_7d = cur.fetchone() or (0, 0)
-            fans = _parse_shop_int(snap.get("fans_count"))
-            sales = _parse_shop_int(snap.get("shop_sales"))
             sname = str(snap.get("store_name") or "").strip()[:120]
-            # 粉销：仅 >0 覆盖（底数来自店铺信息；最新来自监控商品同源详情）。禁止用 0 盖掉看板数。
+            # Web 列表巡检：只更新在售/上新/时间；店粉店销一律不动（来自店铺信息）
             cur.execute(
                 """
                 UPDATE member_shop_watchlist
                 SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                    fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
-                    shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
                     goods_count = %s,
                     new_7d_count = %s,
                     last_crawled_at = NOW()
                 WHERE store_id = %s
                 """,
-                (sname, fans, fans, sales, sales, int(g_cnt or 0), int(new_7d or 0), sid),
+                (sname, int(g_cnt or 0), int(new_7d or 0), sid),
             )
     return {
         "store_id": sid,
         "goods": len(goods),
         "goods_count": int(g_cnt or 0),
         "new_7d_count": int(new_7d or 0),
-        "fans_count": fans,
-        "shop_sales": sales,
         "catalog_ok": bool(snap.get("catalog_ok")),
     }
 
@@ -3160,7 +3154,9 @@ def _apply_store_board_metrics_to_watch(store_id: str) -> dict[str, Any]:
 
 
 def _sync_refresh_shop_watch(store_id: str) -> dict[str, Any]:
-    """单店同步：店铺信息底数 → seed → Web 全店列表 + 监控商品同源粉销 → 写快照。"""
+    """单店同步：店铺信息粉销升级 → seed → Web 全店列表（不改粉销）。"""
+    from cloud_deploy.cloud_api import database_pg as db
+
     sid = str(store_id or "").strip().lower()
     board = _apply_store_board_metrics_to_watch(sid)
     seed_meta: dict[str, Any] = {}
@@ -3193,9 +3189,23 @@ def _sync_refresh_shop_watch(store_id: str) -> dict[str, Any]:
     if not isinstance(snap, dict):
         snap = {}
     meta = _persist_shop_watch_from_snap(sid, snap)
-    # 响应粉销：本次采到用采到的，否则回落店铺信息底数
-    fans = int(meta.get("fans_count") or 0) or int((board or {}).get("fans_count") or 0)
-    sales = int(meta.get("shop_sales") or 0) or int((board or {}).get("shop_sales") or 0)
+    fans = 0
+    sales = 0
+    try:
+        with db._conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "SELECT fans_count, shop_sales FROM member_shop_watchlist WHERE store_id = %s LIMIT 1",
+                    (sid,),
+                )
+                row = cur.fetchone()
+                if row:
+                    fans = int(row[0] or 0)
+                    sales = int(row[1] or 0)
+    except Exception:
+        pass
+    fans = fans or int((board or {}).get("fans_count") or 0)
+    sales = sales or int((board or {}).get("shop_sales") or 0)
     return {
         "ok": True,
         "store_id": sid,
@@ -3206,9 +3216,8 @@ def _sync_refresh_shop_watch(store_id: str) -> dict[str, Any]:
         "fans_count": fans,
         "shop_sales": sales,
         "catalog_ok": bool(meta.get("catalog_ok")),
-        "header_ok": bool(snap.get("header_ok")),
         "catalog_risk": bool(snap.get("catalog_risk")),
-        "metrics_from": str(snap.get("metrics_from") or ("store_board" if board else "")),
+        "metrics_from": "store_board",
     }
 
 
