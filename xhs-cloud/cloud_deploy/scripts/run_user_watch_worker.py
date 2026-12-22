@@ -362,56 +362,135 @@ def _norm_img(url: str) -> str:
     return s[:500]
 
 
-def _fetch_vendor_header(store_id: str) -> dict:
-    """店头：店名/粉/店销（vendor 页 INITIAL_STATE）。"""
+def _extract_js_object_after(html: str, marker: str) -> str:
+    """从 marker 后取配对大括号 JSON 对象（支持嵌套）。"""
     import re
+
+    m = re.search(marker, html)
+    if not m:
+        return ""
+    i = m.end()
+    start = None
+    depth = 0
+    for j, ch in enumerate(html[i:], i):
+        if ch == "{":
+            if start is None:
+                start = j
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0 and start is not None:
+                return html[start : j + 1]
+    return ""
+
+
+def _apply_store_index_metrics(out: dict, store_index: dict) -> None:
+    """只从 StoreIndex 店头字段取粉/销；禁止递归扫商品树里的 soldQuantity。"""
+    if not isinstance(store_index, dict):
+        return
+    brand = store_index.get("brand") if isinstance(store_index.get("brand"), dict) else {}
+    seller = store_index.get("sellerInfo") if isinstance(store_index.get("sellerInfo"), dict) else {}
+    popup = store_index.get("popupShopInfo") if isinstance(store_index.get("popupShopInfo"), dict) else {}
+
+    if not out.get("store_name"):
+        name = (
+            str(popup.get("shopName") or "").strip()
+            or str(seller.get("title") or seller.get("shopname") or seller.get("name") or "").strip()
+            or str(brand.get("name") or "").strip()
+        )
+        if name:
+            out["store_name"] = name[:120]
+
+    # 店粉：fansAmount 优先；sellerInfo.fansCount 仅当 >0；禁止把笔记号 brand.fansNum 当店粉
+    if not out.get("fans_count"):
+        for src in (seller, popup, brand):
+            n = _parse_cn_num_shop(
+                src.get("fansAmount") if src.get("fansAmount") not in (None, "") else src.get("fans")
+            )
+            if n > 0:
+                out["fans_count"] = n
+                break
+        if not out.get("fans_count"):
+            n = _parse_cn_num_shop(seller.get("fansCount"))
+            if n > 0:
+                out["fans_count"] = n
+            elif not out.get("fans_count"):
+                n = _parse_cn_num_shop(popup.get("fansCount"))
+                if n > 0:
+                    out["fans_count"] = n
+
+    # 店销：salesVolume / salesCount；禁止商品 soldQuantity
+    if not out.get("shop_sales"):
+        for src in (seller, popup, brand):
+            n = _parse_cn_num_shop(
+                src.get("salesVolume")
+                if src.get("salesVolume") not in (None, "")
+                else (src.get("salesCount") or src.get("sales"))
+            )
+            if n > 0:
+                out["shop_sales"] = n
+                break
+
+
+def _fetch_vendor_header(store_id: str) -> dict:
+    """店头：店名/粉/店销。权威 = vendor/shop 页 StoreIndex 的 fansAmount/salesVolume。"""
     import urllib.request
 
-    out = {"store_name": "", "fans_count": 0, "shop_sales": 0}
-    url = f"https://www.xiaohongshu.com/vendor/{store_id}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-            ),
-            "Accept-Language": "zh-CN,zh;q=0.9",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            html = r.read().decode("utf-8", errors="ignore")
-    except Exception:
-        return out
-    m_state = re.search(r"window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*</script>", html, re.S)
-    if not m_state:
-        return out
-    raw_js = m_state.group(1).replace(":undefined", ":null")
-    try:
-        st = json.loads(raw_js)
-    except Exception:
-        return out
+    out = {"store_name": "", "fans_count": 0, "shop_sales": 0, "header_ok": False}
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    }
+    for url in (
+        f"https://www.xiaohongshu.com/vendor/{store_id}",
+        f"https://www.xiaohongshu.com/shop/{store_id}",
+    ):
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                html = r.read().decode("utf-8", errors="ignore")
+        except Exception:
+            continue
+        for marker in (r"window\.__INITIAL_SSR_STATE__\s*=\s*", r"window\.__INITIAL_STATE__\s*=\s*"):
+            raw = _extract_js_object_after(html, marker)
+            if not raw:
+                continue
+            raw_js = raw.replace(":undefined", ":null")
+            try:
+                st = json.loads(raw_js)
+            except Exception:
+                continue
+            if not isinstance(st, dict):
+                continue
+            si = st.get("StoreIndex") or st.get("ShopIndex") or {}
+            if not isinstance(si, dict) or not si:
+                # 少数包把 StoreIndex 摊在根上
+                if any(k in st for k in ("sellerInfo", "popupShopInfo", "brand")):
+                    si = st
+                else:
+                    continue
+            _apply_store_index_metrics(out, si)
+            out["header_ok"] = True
+            if out.get("store_name") or out.get("fans_count") or out.get("shop_sales"):
+                return out
+        # HTML 兜底：仅匹配「N粉丝 / N总销量」文案，避免扫到商品销量
+        import re
 
-    def _walk(obj):
-        if isinstance(obj, dict):
-            if not out["store_name"] and obj.get("sellerName"):
-                out["store_name"] = str(obj.get("sellerName")).strip()
-            if not out["store_name"] and obj.get("shopName"):
-                out["store_name"] = str(obj.get("shopName")).strip()
-            if not out["fans_count"] and obj.get("fansCount") is not None:
-                out["fans_count"] = _parse_cn_num_shop(obj.get("fansCount"))
-            if not out["shop_sales"] and obj.get("soldQuantity") is not None:
-                out["shop_sales"] = _parse_cn_num_shop(obj.get("soldQuantity"))
-            for v in obj.values():
-                if isinstance(v, (dict, list)):
-                    _walk(v)
-        elif isinstance(obj, list):
-            for v in obj:
-                if isinstance(v, (dict, list)):
-                    _walk(v)
-
-    _walk(st)
+        if not out.get("fans_count"):
+            m = re.search(r"([\d.]+万?)\s*粉丝", html)
+            if m:
+                out["fans_count"] = _parse_cn_num_shop(m.group(1))
+                out["header_ok"] = True
+        if not out.get("shop_sales"):
+            m = re.search(r"([\d.]+万?)\s*(?:总销量|已售)", html)
+            if m:
+                out["shop_sales"] = _parse_cn_num_shop(m.group(1))
+                out["header_ok"] = True
+        if out.get("header_ok"):
+            return out
     return out
 
 
@@ -462,7 +541,8 @@ def _fetch_skus_page(store_id: str, page: int) -> tuple[list[dict], bool, bool]:
     for p in items:
         if not isinstance(p, dict):
             continue
-        gid = str(p.get("item_id") or p.get("id") or "").strip()
+        # 商品页主键是 id；item_id 常差末位，禁止优先 item_id
+        gid = str(p.get("id") or p.get("item_id") or "").strip()
         if len(gid) != 24:
             continue
         pi = p.get("price_info") if isinstance(p.get("price_info"), dict) else {}
@@ -497,14 +577,19 @@ def _fetch_vendor_web_snapshot(store_id: str) -> dict:
     sid = str(store_id or "").strip().lower()
     out = _fetch_vendor_header(sid)
     out["goods"] = []
+    out["catalog_ok"] = False
+    out["catalog_risk"] = False
     seen: set[str] = set()
     for page in range(SHOP_WATCH_MAX_PAGES):
         if _STOP:
             break
         page_goods, has_more, risk = _fetch_skus_page(sid, page)
         if risk:
+            out["catalog_risk"] = True
             print(f"[user-watch] 店铺列表风控 store={sid} page={page}", flush=True)
             break
+        # 任意一页合法响应（含空列表）即视为目录采通，可清掉看板误写粉销
+        out["catalog_ok"] = True
         for g in page_goods:
             gid = g["goods_id"]
             if gid in seen:
@@ -517,10 +602,6 @@ def _fetch_vendor_web_snapshot(store_id: str) -> dict:
         if not has_more or not page_goods:
             break
         time.sleep(0.35)
-    if not out.get("store_name"):
-        for g in out["goods"]:
-            # 无店名时保持空，由名单原值兜底
-            break
     return out
 
 
@@ -587,33 +668,64 @@ def _persist_shop_watch_snap(store_id: str, snap: dict) -> dict:
                 (sid,),
             )
             g_cnt, new_7d = cur.fetchone() or (0, 0)
-            cur.execute(
-                """
-                UPDATE member_shop_watchlist
-                SET store_name = COALESCE(NULLIF(%s, ''), store_name),
-                    fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
-                    shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
-                    goods_count = %s,
-                    new_7d_count = %s,
-                    last_crawled_at = NOW()
-                WHERE store_id = %s
-                """,
-                (
-                    snap.get("store_name") or "",
-                    int(snap.get("fans_count") or 0),
-                    int(snap.get("fans_count") or 0),
-                    int(snap.get("shop_sales") or 0),
-                    int(snap.get("shop_sales") or 0),
-                    int(g_cnt or 0),
-                    int(new_7d or 0),
-                    sid,
-                ),
-            )
+            fans = int(snap.get("fans_count") or 0)
+            sales = int(snap.get("shop_sales") or 0)
+            # 目录采通后：粉/销以本次店头为准（可为 0），清掉看板预填脏数
+            trust_metrics = bool(snap.get("catalog_ok") or snap.get("header_ok"))
+            if trust_metrics:
+                cur.execute(
+                    """
+                    UPDATE member_shop_watchlist
+                    SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                        fans_count = %s,
+                        shop_sales = %s,
+                        goods_count = %s,
+                        new_7d_count = %s,
+                        last_crawled_at = NOW()
+                    WHERE store_id = %s
+                    """,
+                    (
+                        snap.get("store_name") or "",
+                        fans,
+                        sales,
+                        int(g_cnt or 0),
+                        int(new_7d or 0),
+                        sid,
+                    ),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE member_shop_watchlist
+                    SET store_name = COALESCE(NULLIF(%s, ''), store_name),
+                        fans_count = CASE WHEN %s > 0 THEN %s ELSE fans_count END,
+                        shop_sales = CASE WHEN %s > 0 THEN %s ELSE shop_sales END,
+                        goods_count = CASE WHEN %s > 0 THEN %s ELSE goods_count END,
+                        new_7d_count = CASE WHEN %s > new_7d_count THEN %s ELSE new_7d_count END,
+                        last_crawled_at = NOW()
+                    WHERE store_id = %s
+                    """,
+                    (
+                        snap.get("store_name") or "",
+                        fans,
+                        fans,
+                        sales,
+                        sales,
+                        int(g_cnt or 0),
+                        int(g_cnt or 0),
+                        int(new_7d or 0),
+                        int(new_7d or 0),
+                        sid,
+                    ),
+                )
     return {
         "store_id": sid,
         "goods": len(goods),
         "goods_count": int(g_cnt or 0),
         "new_7d_count": int(new_7d or 0),
+        "fans_count": fans,
+        "shop_sales": sales,
+        "catalog_ok": bool(snap.get("catalog_ok")),
     }
 
 
