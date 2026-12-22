@@ -2975,13 +2975,131 @@ def _persist_shop_watch_from_snap(store_id: str, snap: dict[str, Any]) -> dict[s
     }
 
 
+def _seed_shop_watch_from_board(store_id: str, *, max_n: int = 1500) -> dict[str, Any]:
+    """只读「商品信息」Ledger，按 store_id 把已有商品灌进私有 shop_goods_snapshot。
+
+    不写回比货底账；已有巡检字段（shelf_time/image）优先保留，缺则用看板补。
+    """
+    sid = str(store_id or "").strip().lower()
+    if len(sid) != 24:
+        return {"ok": False, "seeded": 0, "error": "bad_store_id"}
+    try:
+        from cloud_deploy.cloud_api.channel_board_ledger import query_goods_ledger
+    except Exception as e:
+        return {"ok": False, "seeded": 0, "error": str(e)[:120]}
+    seeded = 0
+    offset = 0
+    lim = 200
+    from cloud_deploy.cloud_api import database_pg as db
+
+    _ensure_shop_watch_tables()
+    with db._conn() as c:
+        with c.cursor() as cur:
+            try:
+                cur.execute(
+                    "ALTER TABLE shop_goods_snapshot ADD COLUMN IF NOT EXISTS shelf_time TEXT DEFAULT ''"
+                )
+                cur.execute(
+                    "ALTER TABLE shop_goods_snapshot ADD COLUMN IF NOT EXISTS image_url TEXT DEFAULT ''"
+                )
+            except Exception:
+                pass
+            while seeded < max_n:
+                try:
+                    payload = query_goods_ledger(
+                        store_id=sid,
+                        sort="sold",
+                        limit=lim,
+                        offset=offset,
+                        warm_neighbors=False,
+                        fields="lean",
+                    )
+                except Exception as e:
+                    return {"ok": False, "seeded": seeded, "error": str(e)[:160]}
+                items = (payload or {}).get("items") or []
+                if not items:
+                    break
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    gid = str(it.get("goods_id") or "").strip()
+                    if len(gid) != 24:
+                        continue
+                    title = str(it.get("title") or it.get("name") or "")[:120]
+                    try:
+                        price = float(it.get("price") or it.get("deal_price") or 0)
+                    except (TypeError, ValueError):
+                        price = 0.0
+                    try:
+                        sold = int(it.get("sold") or it.get("sold_num") or 0)
+                    except (TypeError, ValueError):
+                        sold = 0
+                    shelf = str(it.get("shelf_time") or "")[:32]
+                    img = str(it.get("image_url") or it.get("image") or it.get("cover") or "")[:500]
+                    cur.execute(
+                        """
+                        INSERT INTO shop_goods_snapshot
+                          (store_id, goods_id, title, price, sold, shelf_time, image_url, first_seen_at, last_seen_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+                        ON CONFLICT (store_id, goods_id) DO UPDATE
+                        SET title = COALESCE(NULLIF(EXCLUDED.title, ''), shop_goods_snapshot.title),
+                            price = CASE WHEN EXCLUDED.price > 0 THEN EXCLUDED.price ELSE shop_goods_snapshot.price END,
+                            sold = CASE
+                                     WHEN shop_goods_snapshot.last_seen_at IS NOT NULL
+                                          AND shop_goods_snapshot.last_seen_at > NOW() - INTERVAL '2 days'
+                                       THEN shop_goods_snapshot.sold
+                                     ELSE EXCLUDED.sold
+                                   END,
+                            shelf_time = COALESCE(NULLIF(shop_goods_snapshot.shelf_time, ''), EXCLUDED.shelf_time),
+                            image_url = COALESCE(NULLIF(shop_goods_snapshot.image_url, ''), EXCLUDED.image_url)
+                        """,
+                        (sid, gid, title, price, sold, shelf, img),
+                    )
+                    seeded += 1
+                    if seeded >= max_n:
+                        break
+                total = int((payload or {}).get("total") or 0)
+                offset += lim
+                if offset >= total or len(items) < lim:
+                    break
+            cur.execute(
+                """
+                SELECT COUNT(*),
+                       COUNT(*) FILTER (
+                         WHERE CASE
+                           WHEN shelf_time IS NOT NULL AND length(trim(shelf_time)) >= 10
+                             THEN left(trim(shelf_time), 10)::date >= (CURRENT_DATE - 7)
+                           ELSE first_seen_at >= NOW() - INTERVAL '7 days'
+                         END
+                       )
+                FROM shop_goods_snapshot WHERE store_id = %s
+                """,
+                (sid,),
+            )
+            g_cnt, new_7d = cur.fetchone() or (0, 0)
+            cur.execute(
+                """
+                UPDATE member_shop_watchlist
+                SET goods_count = GREATEST(%s, goods_count),
+                    new_7d_count = CASE WHEN %s > new_7d_count THEN %s ELSE new_7d_count END
+                WHERE store_id = %s
+                """,
+                (int(g_cnt or 0), int(new_7d or 0), int(new_7d or 0), sid),
+            )
+    return {"ok": True, "seeded": seeded, "goods_count": int(g_cnt or 0), "source": "board_ledger"}
+
+
 def _bg_scan_shop_watch_sids(sids: list[str]) -> None:
-    """后台巡检监控店铺（不阻塞 API）。优先走 user-watch worker 的 Web 快照逻辑。"""
+    """后台巡检：先从商品信息带入该店已有货，再 Web 全店列表补上新/上架时间。"""
     try:
         from cloud_deploy.scripts.run_user_watch_worker import _fetch_vendor_web_snapshot
     except Exception:
         return
     for sid in sids:
+        try:
+            _seed_shop_watch_from_board(sid)
+        except Exception:
+            pass
         try:
             snap = _fetch_vendor_web_snapshot(sid)
             _persist_shop_watch_from_snap(sid, snap if isinstance(snap, dict) else {})
@@ -3179,6 +3297,18 @@ async def member_shop_watchlist_add(request: Request):
                 added += 1
     if added == 0 and used >= MAX_MEMBER_SHOP_WATCH:
         raise HTTPException(status_code=400, detail=f"已达监控店铺上限（最多 {MAX_MEMBER_SHOP_WATCH} 家），请先移出部分店铺")
+    # 加入后立刻从「商品信息」按店带入已有货（后台，不挡响应）；巡检再补上新
+    if sids:
+        import threading
+
+        def _seed_added(ids: list[str]) -> None:
+            for x in ids:
+                try:
+                    _seed_shop_watch_from_board(x)
+                except Exception:
+                    continue
+
+        threading.Thread(target=_seed_added, args=(list(sids),), daemon=True).start()
     return JSONResponse({"ok": True, "added": added, "used": used + added, "cap": MAX_MEMBER_SHOP_WATCH}, headers=_NO_STORE)
 
 
@@ -3347,7 +3477,7 @@ async def member_shop_watchlist_schedule(request: Request):
 @router.get("/api/v1/member/shop-watchlist/{store_id}/goods")
 @router.get("/channel/api/v1/member/shop-watchlist/{store_id}/goods")
 def member_shop_watchlist_goods(request: Request, store_id: str):
-    """展开区：Web 店铺商品列表快照（分页；含上架时间）。"""
+    """展开区：先可读商品信息底账种子，再叠 Web 巡检快照（分页；含上架时间）。"""
     uid = _resolve_watch_uid(request)
     _ensure_shop_watch_tables()
     sid = str(store_id or "").strip().lower()
@@ -3360,6 +3490,7 @@ def member_shop_watchlist_goods(request: Request, store_id: str):
     except Exception:
         limit = 50
     sort = str(request.query_params.get("sort") or "shelf_time").strip().lower()
+    force_seed = str(request.query_params.get("seed") or "").strip() in ("1", "true", "yes")
     order_sql = {
         "shelf_time": "shelf_time DESC NULLS LAST, last_seen_at DESC",
         "sold": "sold DESC, last_seen_at DESC",
@@ -3379,6 +3510,16 @@ def member_shop_watchlist_goods(request: Request, store_id: str):
                 raise HTTPException(status_code=404, detail="该店铺不在你的监控列表中")
             cur.execute("SELECT COUNT(*) FROM shop_goods_snapshot WHERE store_id = %s", (sid,))
             total = int((cur.fetchone() or (0,))[0] or 0)
+    seed_meta: dict[str, Any] = {}
+    if total == 0 or force_seed:
+        seed_meta = _seed_shop_watch_from_board(sid)
+        with db._conn() as c:
+            with c.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM shop_goods_snapshot WHERE store_id = %s", (sid,))
+                total = int((cur.fetchone() or (0,))[0] or 0)
+
+    with db._conn() as c:
+        with c.cursor() as cur:
             cur.execute(
                 f"""
                 SELECT goods_id, title, price, sold,
@@ -3448,6 +3589,8 @@ def member_shop_watchlist_goods(request: Request, store_id: str):
             "watch_max_items": max_items,
             "watch_used": used,
             "watch_remaining": remaining,
+            "seeded_from_board": int(seed_meta.get("seeded") or 0) if seed_meta else 0,
+            "seed_source": seed_meta.get("source") if seed_meta else "",
         },
         headers=_NO_STORE,
     )
@@ -3845,6 +3988,7 @@ def channel_ledger_goods_api(
     sparks: int = 0,
     scene_l2: str = "",
     scene_l3: str = "",
+    store_id: str = "",
     min_delta7: int = 0,
     fields: str = "lean",
     only_low_ip: int = 0,
@@ -3880,6 +4024,7 @@ def channel_ledger_goods_api(
             warm_neighbors=False,
             scene_l2=scene_l2 or "",
             scene_l3=scene_l3 or "",
+            store_id=store_id or "",
             min_delta7=int(min_delta7 or 0),
             fields=fields or "lean",
             only_low_ip=bool(int(only_low_ip or 0)),

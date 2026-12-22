@@ -28,7 +28,7 @@ _PAGE_LRU_CAP = 16
 _FILTER_ORDER_CAP = 6  # 同筛深翻页复用候选序（禁每次扫 26 万）
 _SHARD_LOAD_WORKERS = 2  # 小机并行降压，避免建旁路/深页尖峰 OOM
 _INDEX_FILE = ".ledger_index_v14.pkl"
-_INDEX_VER = 14  # v14：vsr3=近3增量÷销量（增量占比表头排序）
+_INDEX_VER = 15  # v15：store_ids 列，支持按店筛商品（监控店铺种子）
 
 SAAS_LABELS: dict[str, str] = {
     "doc_gen_tpl": "模板生成",
@@ -232,6 +232,7 @@ def _build_index(latest: str) -> dict[str, Any]:
     names, per = _shard_paths(latest)
     gids: list[str] = []
     titles: list[str] = []
+    store_ids: list[str] = []
     l2s: list[str] = []
     l3s: list[str] = []
     ip_risks: list[str] = []
@@ -277,6 +278,9 @@ def _build_index(latest: str) -> dict[str, Any]:
             gid_to_pos[gid] = pos
             gids.append(gid)
             titles.append(str(it.get("title") or it.get("name") or "")[:80])
+            store_ids.append(
+                str(it.get("store_id") or it.get("seller_id") or "").strip().lower()[:32]
+            )
             l2s.append(str(it.get("scene_l2") or "")[:48])
             l3s.append(str(it.get("scene_l3") or "")[:48])
             ip_risks.append(str(it.get("ip_risk") or "")[:4])
@@ -442,6 +446,7 @@ def _build_index(latest: str) -> dict[str, Any]:
         "n": n,
         "gids": gids,
         "titles": titles,
+        "store_ids": store_ids,
         "l2s": l2s,
         "l3s": l3s,
         "ip_risks": ip_risks,
@@ -886,6 +891,7 @@ def _filtered_order(
     q: str,
     scene_l2: str,
     scene_l3: str = "",
+    store_id: str = "",
     min_delta7: int,
     only_low_ip: bool = False,
     signal: str = "",
@@ -907,6 +913,7 @@ def _filtered_order(
     sort, direction = _coerce_sort_key_dir(sort)
     base = orders.get(sort) or orders.get("s7") or []
     scene_l3 = (scene_l3 or "").strip()
+    store_id = str(store_id or "").strip().lower()
     signal = (signal or "").strip().lower()
     if signal not in ("burst", "accel", "climb"):
         signal = ""
@@ -917,6 +924,7 @@ def _filtered_order(
         not q
         and not scene_l2
         and not scene_l3
+        and not store_id
         and min_delta7 <= 0
         and not only_low_ip
         and not signal
@@ -938,7 +946,7 @@ def _filtered_order(
             return list(reversed(base))
         return base
     fkey = (
-        f"{sort}:{direction}|q={q}|l2={scene_l2}|l3={scene_l3}|md7={min_delta7}"
+        f"{sort}:{direction}|q={q}|l2={scene_l2}|l3={scene_l3}|sid={store_id}|md7={min_delta7}"
         f"|sold={min_sold}-{max_sold}|price={min_price}-{max_price}"
         f"|gr={min_gr}|a3={min_a3}"
         f"|fans={min_fans}-{max_fans}|ss={min_shop_sales}-{max_shop_sales}"
@@ -951,6 +959,7 @@ def _filtered_order(
     order: list[int] = []
     titles = idx.get("titles") or []
     gids = idx.get("gids") or []
+    store_ids = idx.get("store_ids") or []
     l2s = idx.get("l2s") or []
     l3s = idx.get("l3s") or []
     d1 = idx.get("d1") or []
@@ -968,6 +977,10 @@ def _filtered_order(
     none_l3 = ("(未标L3)", "未标L3", "_none_l3", "未细分")
     low_ip = ("L0", "L1")
     for i in base:
+        if store_id:
+            sid_i = store_ids[i] if i < len(store_ids) else ""
+            if sid_i != store_id:
+                continue
         if q:
             if q not in (titles[i] if i < len(titles) else "").lower() and q not in (
                 gids[i] if i < len(gids) else ""
@@ -1234,6 +1247,7 @@ def query_goods_ledger(
     warm_neighbors: bool = False,
     scene_l2: str = "",
     scene_l3: str = "",
+    store_id: str = "",
     min_delta7: int = 0,
     fields: str = "lean",
     only_low_ip: bool = False,
@@ -1260,6 +1274,7 @@ def query_goods_ledger(
     q = (q or "").strip().lower()
     scene_l2 = (scene_l2 or "").strip()
     scene_l3 = (scene_l3 or "").strip()
+    store_id = str(store_id or "").strip().lower()
     signal = (signal or "").strip().lower()
     if signal not in ("burst", "accel", "climb"):
         signal = ""
@@ -1292,7 +1307,7 @@ def query_goods_ledger(
     if fields not in ("lean", "list", "minimal"):
         fields = "lean"
     cache_key = (
-        f"{sort}|{limit}|{offset}|{q}|{replica}|l2={scene_l2}|l3={scene_l3}"
+        f"{sort}|{limit}|{offset}|{q}|{replica}|l2={scene_l2}|l3={scene_l3}|sid={store_id}"
         f"|md7={min_delta7}|sold={min_sold}-{max_sold}|price={min_price}-{max_price}"
         f"|gr={min_gr}|a3={min_a3}"
         f"|fans={min_fans}-{max_fans}|ss={min_shop_sales}-{max_shop_sales}"
@@ -1312,6 +1327,7 @@ def query_goods_ledger(
         q=q,
         scene_l2=scene_l2,
         scene_l3=scene_l3,
+        store_id=store_id,
         min_delta7=min_delta7,
         only_low_ip=only_low_ip,
         signal=signal,
