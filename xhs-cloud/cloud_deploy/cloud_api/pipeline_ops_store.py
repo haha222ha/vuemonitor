@@ -255,18 +255,21 @@ def record_event(
         }
         target_node = alias_to.get(node_s, node_s if node_s in display_ids else "")
 
-        # Mac 复核：整包另存，事件里只留摘要
+        # Mac 复核：仅当 detail 已带 checks/markdown 整包时另存；
+        # 摘要打点（只有 checks_n）不得覆盖已有完整报告。
         if node_s == "mac_cursor_audit":
             try:
-                save_mac_audit(
-                    {
-                        "machine_id": (machine_id or "")[:80],
-                        "role": (role or "mac")[:40],
-                        "status": st,
-                        "day": d,
-                        **detail,
-                    }
-                )
+                has_full = bool(detail.get("checks") or detail.get("markdown"))
+                if has_full:
+                    save_mac_audit(
+                        {
+                            "machine_id": (machine_id or "")[:80],
+                            "role": (role or "mac")[:40],
+                            "status": st,
+                            "day": d,
+                            **detail,
+                        }
+                    )
             except Exception:
                 pass
 
