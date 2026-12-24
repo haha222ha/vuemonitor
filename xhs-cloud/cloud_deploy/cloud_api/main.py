@@ -2426,6 +2426,21 @@ class PipelineEventBody(BaseModel):
     role: str = ""
 
 
+class MacAuditReportBody(BaseModel):
+    """Mac Cursor 完整复核回传（可含 checks 表 / markdown）。"""
+
+    hostname: str = ""
+    worker_id: str = ""
+    all_green: bool | None = None
+    prefer_modes: str = ""
+    summary: str = ""
+    checks: list = Field(default_factory=list)
+    markdown: str = ""
+    claim_once: dict = Field(default_factory=dict)
+    extra: dict = Field(default_factory=dict)
+    status: str = "done"
+
+
 @app.get("/api/v1/sync/web-bf-worker-profile")
 def sync_web_bf_worker_profile(_: None = Depends(verify_sync_key)):
     """Mac 从机拉取备份库 PG 等环境（不下发落地页；云机维护 worker_profile.json）。"""
@@ -2461,6 +2476,65 @@ def sync_pipeline_event(body: PipelineEventBody, _: None = Depends(verify_sync_k
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"pipeline_event:{e}") from e
+
+
+@app.post("/api/v1/sync/mac-audit-report")
+def sync_mac_audit_report(body: MacAuditReportBody, _: None = Depends(verify_sync_key)):
+    """Mac Cursor 复核整包上报 → pipeline_ops/mac_audit_latest.json + 日账本打点。"""
+    try:
+        from cloud_deploy.cloud_api import pipeline_ops_store as pops
+
+        mid = (body.worker_id or body.hostname or "mac").strip()[:80] or "mac"
+        detail = {
+            "hostname": (body.hostname or "")[:120],
+            "prefer_modes": (body.prefer_modes or "")[:200],
+            "all_green": body.all_green,
+            "summary": (body.summary or "")[:2000],
+            "checks": list(body.checks or [])[:40],
+            "markdown": (body.markdown or "")[:12000],
+            "claim_once": dict(body.claim_once or {}),
+            "extra": dict(body.extra or {}),
+        }
+        saved = pops.save_mac_audit(
+            {
+                "machine_id": mid,
+                "role": "mac",
+                "status": (body.status or "done").strip().lower() or "done",
+                **detail,
+            }
+        )
+        ev = pops.record_event(
+            node="mac_cursor_audit",
+            machine_id=mid,
+            status="done" if body.all_green is not False else "error",
+            detail={
+                "hostname": detail["hostname"],
+                "prefer_modes": detail["prefer_modes"],
+                "all_green": detail["all_green"],
+                "summary": (detail["summary"] or "")[:240],
+                "checks_n": len(detail["checks"]),
+            },
+            role="mac",
+        )
+        return {"ok": True, "saved": saved, "event": ev}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"mac_audit_report:{e}") from e
+
+
+@app.get("/api/v1/sync/mac-audit-latest")
+def sync_mac_audit_latest(_: None = Depends(verify_sync_key)):
+    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+
+    return pops.load_mac_audit()
+
+
+@app.get("/web-bf/mac-audit-latest")
+@app.get("/web-bf/mac-audit-latest.json")
+def web_bf_mac_audit_latest_public():
+    """落地页公开读最新 Mac 复核（无 Key；报告内不得含口令）。"""
+    from cloud_deploy.cloud_api import pipeline_ops_store as pops
+
+    return pops.load_mac_audit()
 
 
 @app.get("/api/v1/sync/pipeline-day")

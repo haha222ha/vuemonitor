@@ -30,6 +30,8 @@ ALLOWED_NODES = frozenset(
         "frida_stage2",
         "frida_stage3",
         "machine_heartbeat",
+        # Mac Cursor 完整复核回传（落地页可读）
+        "mac_cursor_audit",
     }
 )
 
@@ -73,6 +75,45 @@ def _day_path(day: str) -> str:
 
 def _machines_path() -> str:
     return os.path.join(_root(), "machines.json")
+
+
+def _mac_audit_path() -> str:
+    return os.path.join(_root(), "mac_audit_latest.json")
+
+
+def save_mac_audit(report: dict[str, Any]) -> dict[str, Any]:
+    """Mac Cursor 复核整包落盘；供落地页 / Agent 直读（不含 Sync-Key）。"""
+    if not isinstance(report, dict):
+        return {"ok": False, "error": "report_not_object"}
+    clean = dict(report)
+    for bad in ("sync_key", "cookie", "password", "XHS_CLOUD_SYNC_KEY", "key"):
+        clean.pop(bad, None)
+    # 嵌套 detail 再剥一层
+    det = clean.get("detail")
+    if isinstance(det, dict):
+        for bad in ("sync_key", "cookie", "password", "XHS_CLOUD_SYNC_KEY"):
+            det.pop(bad, None)
+    payload = {
+        "ok": True,
+        "kind": "mac_cursor_audit",
+        "saved_at": _now(),
+        "report": clean,
+    }
+    with _LOCK:
+        _save_json(_mac_audit_path(), payload)
+    return {"ok": True, "path": _mac_audit_path(), "saved_at": payload["saved_at"]}
+
+
+def load_mac_audit() -> dict[str, Any]:
+    with _LOCK:
+        raw = _load_json(_mac_audit_path(), None)
+    if not isinstance(raw, dict) or not raw.get("ok"):
+        return {
+            "ok": False,
+            "empty": True,
+            "msg": "尚无 Mac 复核回传；请在落地页复制①-b 到 Mac Cursor 执行并上报",
+        }
+    return raw
 
 
 def _now() -> str:
@@ -210,8 +251,24 @@ def record_event(
             "apply_caught_up": "win_apply",
             "jp_ingest": "jp_evening",
             "win_online": "win_apply",
+            "mac_cursor_audit": "mac_keep_p0",
         }
         target_node = alias_to.get(node_s, node_s if node_s in display_ids else "")
+
+        # Mac 复核：整包另存，事件里只留摘要
+        if node_s == "mac_cursor_audit":
+            try:
+                save_mac_audit(
+                    {
+                        "machine_id": (machine_id or "")[:80],
+                        "role": (role or "mac")[:40],
+                        "status": st,
+                        "day": d,
+                        **detail,
+                    }
+                )
+            except Exception:
+                pass
 
         if node_s != "machine_heartbeat" and target_node:
             cur = data["nodes"].setdefault(

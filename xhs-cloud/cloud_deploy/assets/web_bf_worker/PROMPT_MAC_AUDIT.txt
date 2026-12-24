@@ -112,7 +112,53 @@ Markdown 表列：**检查项 | ✅/⚠️/❌ | 证据一行**
 
 # 处置（仅 ❌）
 - 未挂机 / prefer 错 → 主人用落地页「Mac 全文提示词」重装；或只改 prefer 后 `python3 tools/web_bf_mac_bootstrap.py --install-hang`
-- 缺包 → https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224
+- 缺包 → https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=macaudit1224
 - 有 PG → 删键后 bootstrap
 - 正在采大批 → **禁止 kill**，只回报 batch_id/progress
 **禁止**在 Mac 上执行 `run_board_cloud_publish` / catchup / warm。推云进度让主人问 Windows。
+
+════════════════════════════════════
+D. 必须回传落地页（写死 · 完成后立刻做）
+════════════════════════════════════
+主人要在 Windows 直接读结果，你必须把报告 POST 到云端。
+
+1) 把上面表格整理成 JSON，写入 `/tmp/mac_audit_report.json`，字段：
+```json
+{
+  "hostname": "<本机hostname>",
+  "worker_id": "<XHS_WEB_BF_WORKER_ID>",
+  "all_green": true,
+  "prefer_modes": "<env里的PREFER>",
+  "summary": "一句话总判",
+  "checks": [
+    {"item": "全量包+heartbeat", "ok": true, "evidence": "一行"},
+    {"item": "prefer日本置顶", "ok": true, "evidence": "一行"}
+  ],
+  "markdown": "<完整Markdown报告原文>",
+  "claim_once": {"queue_mode": "", "batch_id": "", "empty": false}
+}
+```
+`checks` 至少覆盖报告表 1～11 项；`all_green`=全部 ✅ 才 true；**禁止**写入 Sync-Key/口令。
+
+2) 上报（优先脚本；没有则 python 直 POST）：
+```bash
+cd "$ROOT"
+# 若有上传脚本：
+test -f tools/web_bf_mac_audit_upload.py && python3 tools/web_bf_mac_audit_upload.py --file /tmp/mac_audit_report.json
+# 否则：
+python3 - <<'PY'
+import json
+from pathlib import Path
+from tools.web_bf_cloud_client import req
+body=json.loads(Path("/tmp/mac_audit_report.json").read_text())
+print(json.dumps(req("POST","/api/v1/sync/mac-audit-report",body),ensure_ascii=False,indent=2))
+PY
+```
+
+3) 自检公开读（应能看到刚才的 saved_at）：
+```bash
+curl -fsS "https://channel.xhs365.cn/web-bf/mac-audit-latest" | head -c 400; echo
+```
+
+4) 聊天回报只写：`已上报落地页 · all_green=… · saved_at=…`；勿复述口令。
+主人在 Windows 打开 `https://channel.xhs365.cn/web-bf/worker` 或 `https://channel.xhs365.cn/web-bf/mac-audit-latest` 即可读。

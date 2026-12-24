@@ -36,10 +36,10 @@ curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | 
 ```bash
 curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash -s -- "口令"
 ```
-3) 脚本会：下全量包 `https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224` → 解压到 ~/xhs-web-bf-worker → `python3 tools/web_bf_mac_bootstrap.py --set-sync-key … --install-hang`。
+3) 脚本会：下全量包 `https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=macaudit1224` → 解压到 ~/xhs-web-bf-worker → `python3 tools/web_bf_mac_bootstrap.py --set-sync-key … --install-hang`。
 
 **路径 C · 薄包/脚本过旧**（无 heartbeat/ckpt）：
-下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224 解压覆盖 ~/xhs-web-bf-worker，再跑路径 A。
+下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=macaudit1224 解压覆盖 ~/xhs-web-bf-worker，再跑路径 A。
 
 # 四、挂机（Mac 全部日常任务 = 这一件事）
 LaunchAgent 标签 `com.xhs.webbf.worker` 应跑：
