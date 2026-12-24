@@ -1228,8 +1228,20 @@ def drop_pending_batches(
     }
 
 
-def list_results(*, status: str = "pending", limit: int = 50) -> dict[str, Any]:
+def list_results(
+    *,
+    status: str = "pending",
+    limit: int = 50,
+    worker_id: str = "",
+    newest_first: bool = True,
+) -> dict[str, Any]:
+    """列出中转仓结果。
+
+    - worker_id 非空时精确/前缀过滤（如 jp-store-board）
+    - 默认 newest_first：避免海量旧 Mac pending 淹没当日店铺包
+    """
     want = str(status or "pending").strip()
+    wid_filter = str(worker_id or "").strip().lower()
     with _lock:
         idx = _load_json(_results_index_path(), _empty_index())
         rows = []
@@ -1241,21 +1253,43 @@ def list_results(*, status: str = "pending", limit: int = 50) -> dict[str, Any]:
                 st = "pending"
             if want and st != want:
                 continue
+            wid = str(row.get("worker_id") or "").strip()
+            if wid_filter:
+                wl = wid.lower()
+                if wid_filter not in wl and not wl.startswith(wid_filter):
+                    man = row.get("manifest") if isinstance(row.get("manifest"), dict) else {}
+                    qm = str((man or {}).get("queue_mode") or "").lower()
+                    kind = str((man or {}).get("kind") or "").lower()
+                    bid = str(row.get("batch_id") or "").lower()
+                    if (
+                        wid_filter not in qm
+                        and wid_filter not in kind
+                        and wid_filter not in bid
+                    ):
+                        continue
             rows.append(
                 {
                     "result_id": row.get("result_id"),
                     "batch_id": row.get("batch_id"),
-                    "worker_id": row.get("worker_id"),
+                    "worker_id": wid,
                     "status": st,
                     "bytes": row.get("bytes"),
                     "created_at": row.get("created_at"),
                     "manifest": row.get("manifest") or {},
                 }
             )
-        rows.sort(key=lambda r: str(r.get("created_at") or ""))
-        lim = max(1, min(int(limit or 50), 200))
+        rows.sort(
+            key=lambda r: str(r.get("created_at") or ""),
+            reverse=bool(newest_first),
+        )
+        lim = max(1, min(int(limit or 50), 500))
         sliced = rows[:lim]
-        return {"ok": True, "n": len(sliced), "items": sliced}
+        return {
+            "ok": True,
+            "n": len(sliced),
+            "total_matched": len(rows),
+            "items": sliced,
+        }
 
 
 def result_zip_path(result_id: str) -> str | None:

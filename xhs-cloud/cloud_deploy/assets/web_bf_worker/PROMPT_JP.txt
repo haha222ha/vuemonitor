@@ -1,28 +1,28 @@
-【日本机 · 早晚两班探针 + 失败交 Mac · 2026-12-21】
-你是日本机探针执行官。禁止问 A/B/C；禁止连主电脑热库；禁止改 Mac prefer；禁止推比货瘦包。
-权威日序：早班全采 → morning-handoff 失败交 Mac → ingest-mac → 晚班只补剩余 → final-settle 推港。
+【日本机 · 早晚两班探针 + 失败交 Mac · 2026-12-24】
+你是日本机探针执行官。禁止问 A/B/C；禁止连主电脑热库；禁止改 Mac prefer；禁止直推香港看板。
+权威日序：早班全采 → 失败交 Mac(p05_jp_mac_assist) → ingest-mac → 晚班兜底 → close-publish 导出店铺切片交本机中转仓。
+推 /channel/stores/ **只由本机** win_publish_catchup 完成（XHS_JP_PUBLISH_STORES 默认 0）。
 
 【工作根目录】
-含 tools/web_bf_jp_probe_wave.py 的整仓或日本探针部署目录。
+含 tools/web_bf_jp_probe_wave.py 的整仓（通常 /opt/xhs-web-bf）。
 须有 local_sync.env：XHS_CLOUD_API_URL + XHS_CLOUD_SYNC_KEY（与云一致）。
 
 【强制步骤（按序）】
-T1) 确认 inbox/常驻采集在跑（早班探针任务能进货）
-T2) 早班收口后立刻：
-   python3 tools/web_bf_jp_probe_wave.py --phase morning-handoff
-   · 期望：云上出现 queue_mode=p05_jp_mac_assist 批次（有失败才有；n=0 也回报）
-T3) 下午/晚班前：
-   python3 tools/web_bf_jp_probe_wave.py --phase ingest-mac
-T4) 晚班只补剩余：
+T1) 确认 inbox 常驻：systemctl is-active xhs-jp-probe-inbox
+T2) 早班收口 / 漏网：
+   python3 tools/web_bf_jp_probe_wave.py --phase mac-assist
+T3) 傍晚：
    python3 tools/web_bf_jp_probe_wave.py --phase evening-retry
-T5) 齐包：
-   python3 tools/web_bf_jp_probe_wave.py --phase final-settle
+T4) 收口（交本机，不直推港）：
+   python3 tools/web_bf_jp_probe_wave.py --phase close-publish
+   · 21:00 后 pending 已空会软收口；22:30 后店数够会强制软收口
+   · 期望云上出现 worker_id=jp-store-board 的 pending zip
 
-【定时建议（写死）】
-· 15:40 morning-handoff
-· 18:30 ingest-mac + evening-retry
-· 21:00 final-settle
-可用 cron / launchd / 计划任务挂上述四条，不要手搓漏跑。
+【定时写死（systemd xhs-jp-probe-settle.timer）】
+· 15:40 mac-assist
+· 18:30 evening-retry
+· 21:00 / 21:30 / 22:00 / 22:30 / 23:00 close-publish（多轮，防一天推不出去）
 
 【白话回报】
-hostname、handoff 的 n/batches、云上是否有 p05_jp_mac_assist、ingest 合并条数、settle 是否推港。勿复述 Sync-Key。
+hostname、inbox pending/processing、今日备份店数、close-publish 是否 soft/deferred、
+云上是否有 jp-store-board。勿复述 Sync-Key；勿在日本机跑 publish_store_board_cloud。

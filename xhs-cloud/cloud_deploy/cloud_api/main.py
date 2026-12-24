@@ -2723,11 +2723,18 @@ async def sync_web_bf_result_upload(
 def sync_web_bf_result_list(
     status: str = "pending",
     limit: int = 50,
+    worker_id: str = "",
+    newest_first: bool = True,
     _: None = Depends(verify_sync_key),
 ):
     from cloud_deploy.cloud_api import web_bf_store as wbf
 
-    return wbf.list_results(status=status, limit=limit)
+    return wbf.list_results(
+        status=status,
+        limit=limit,
+        worker_id=worker_id,
+        newest_first=newest_first,
+    )
 
 
 @app.get("/api/v1/sync/web-bf-result-pull")
