@@ -1,41 +1,72 @@
-【Mac 当前任务 · 日本失败 prefer 置顶 · 2026-12-21】
-你是 Mac Web-BF 从机执行官。禁止问 A/B/C；禁止连热库；禁止要 Cookie；禁止密钥进 git；禁止推云。
-落地页：https://channel.xhs365.cn/web-bf/worker
+【Mac 采集从机 · 唯一 Cursor 任务 · 全文】落地页 https://channel.xhs365.cn/web-bf/worker
 
-【只做这一件事】
-把 claim 领单优先级改成：日本早班失败批置顶。
+你是 Mac 上**唯一**执行 Agent：自己开终端逐步跑完下面全部步骤，禁止 A/B/C、禁止长篇解释、禁止向主人科普 Key/PG/推云。
 
-环境变量必须整行写成：
-XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe
+# 一、宗旨（写死）
+- **Mac 只做**：云队列 claim → Web API 采集商品详情（及云端下发的探针/重点批）→ zip → `web-bf-result-upload`（**回传中转**，不是看板推云）。
+- **Windows 做**：zip apply 写热库、失败补采、出报、`run_handoff_publish_daemon` / `run_board_cloud_publish` 推 `/channel/*`。
+- **禁止 Mac**：PostgreSQL / 任意 `XHS_PG_*` / 出报 / handoff / publish / ingest 底账 / `web_bf_mac_shop_list_round` / `web_shop_list_hang` / Web Cookie / 店铺串行写库。
 
-含义：
-· 第一位 p05_jp_mac_assist = 日本机 morning-handoff 失败货，有货立刻采
-· 第二位 board_refresh_mac = 普通 Mac 兜底
-· 第三位 p05_shop_probe = 探针类
-· 禁止领 board_refresh_win
+# 二、Mac 要领的云任务类型（按 Windows 四轨串行自动切换，你只 claim+采）
+| 云 queue_mode | Mac 何时领到 | 做什么 |
+| p05_shop_probe | P0.5 当日圈未封 | 5.6 万虚品店 **1 店 1 品** 探针 |
+| hot_note_priority / user_watch / board_refresh | P0 窗口或 P1 大圈 | 重点清单或 ~31 万底库 **商品详情** |
+| board_refresh_mac | P1/P2 投批 | 同上，Mac 主采分片 |
+| missing_store | 补店字段批 | 详情/店字段采集（仍只 zip 回传） |
+**不领** `sold_stale`（Win 已改投 `board_refresh_mac`）。列表页翻店当前在 Windows，Mac 不要自启店铺队列。
 
-【工作根目录（按序找）】
-1) ~/xhs-web-bf
-2) 本机含 tools/web_bf_claim_worker.py 的目录
+默认 prefer（写死，与 bootstrap / 三机清单一致）：
+`XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe`
+（**日本失败批置顶** → Mac 底库详情 → 探针残留；禁止用 `board_refresh` 裸键抢 Win 轨）。
+并发 **1 IP × 3**（`XHS_WEB_STORE_BF_WORKERS=3`）；`XHS_PROXY_MODE=leaf`。
+zip 上传 = **交本机 Windows 中转**，不是推 `/channel/board|stores|notes`（本机唯一推云）。
 
-【强制步骤】
-T1) 打开 local_sync.env：
-   - 已有 XHS_WEB_BF_PREFER_MODES= 行 → 整行改成上面那串
-   - 没有 → 追加一行
-   - 保留已有 Sync-Key / WORKER_ID
+# 三、安装 / 升级（必须先有代码与 env）
+工作根目录写死：**~/xhs-web-bf-worker**（`tools/web_bf_claim_worker.py` + `xhs_full_sold_fetch.py` 必须存在）。
 
-T2) 重启 claim 挂机：
-   bash tools/web_bf_worker_install_launchd.sh
-   或 launchctl unload ~/Library/LaunchAgents/com.xhs.webbf.worker.plist 2>/dev/null || true
-      python3 tools/web_bf_mac_bootstrap.py --install-hang
+**路径 A · 已装过**（存在 `~/xhs-web-bf-worker/local_sync.env`）：
+```bash
+curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash
+```
+无参即可；脚本读旧 env，**禁止再问主人要 Key**。
 
-T3) 若 keep 尚未验收（清单已上云 31 万）：
-   python3 tools/web_bf_mac_local_keep_run.py --pull-only
-   python3 tools/web_bf_mac_local_keep_run.py --max-chunks 1
+**路径 B · 新机**（无 env）：
+1) 若主人本条消息里已含 `curl … mac_auto_setup.sh` 与引号内口令 → **直接执行该 curl**。
+2) 否则 **只问一次**：「请粘贴主电脑给的云队列口令（一行）」，收到后执行：
+```bash
+curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash -s -- "口令"
+```
+3) 脚本会：下全量包 `https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224` → 解压到 ~/xhs-web-bf-worker → `python3 tools/web_bf_mac_bootstrap.py --set-sync-key … --install-hang`。
 
-T4) 验收：
-   grep XHS_WEB_BF_PREFER_MODES local_sync.env
-   python3 tools/web_bf_claim_worker.py --once
+**路径 C · 薄包/脚本过旧**（无 heartbeat/ckpt）：
+下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224 解压覆盖 ~/xhs-web-bf-worker，再跑路径 A。
 
-【白话回报】
-hostname、PREFER_MODES、keep pull count、LaunchAgent、--once 的 mode/empty。勿复述 Sync-Key。
+# 四、挂机（Mac 全部日常任务 = 这一件事）
+LaunchAgent 标签 `com.xhs.webbf.worker` 应跑：
+`tools/web_bf_worker_launch.sh --loop` → `python3 tools/web_bf_claim_worker.py --loop --sleep 30 --workers 3`
+
+若未 loaded：
+```bash
+cd ~/xhs-web-bf-worker && python3 tools/web_bf_mac_bootstrap.py --install-hang
+launchctl list | grep -i webbf
+```
+
+采集中 **heartbeat 续租**；杀进程后必须用包内 **ckpt + web-bf-resume** 续采，禁止对僵尸批空打心跳。
+
+# 五、每次主人让你「对齐 / 复核」时你要自跑
+```bash
+launchctl list | grep -i webbf || true
+cd ~/xhs-web-bf-worker && python3 tools/web_bf_claim_worker.py --once
+```
+- `claimed` 且在采 / 或 `empty`（队列暂空）= 正常。
+- 大批 **禁止 kill**；回报「在采 batch_id / progress」即可。
+- 若长期 `empty` 但 Windows 称有 pending：检查 env 口令、Leaf 代理、全量包版本（`PACK_VERSION.txt` 含 heartbeat,no_cookie,bootstrap）。
+
+# 六、故障恢复（仅 Mac 侧）
+1) 停旧心跳：`launchctl unload ~/Library/LaunchAgents/com.xhs.webbf.worker.plist`（路径以本机为准）。
+2) 用全量包覆盖 `claim_worker.py`（须含 `web-bf-heartbeat`、`web_bf_worker_ckpt`）。
+3) 路径 A 重装 hang → `--once` 必须能 claim 或 empty。
+4) **禁止**向主人要 PG/Cookie；**禁止**跑推云脚本。
+
+# 七、回报（完成任务即停）
+hostname、`XHS_WEB_BF_WORKER_ID`、LaunchAgent 是否 loaded、`--once` 摘要（batch_id / queue_mode / progress / empty）、是否在采。**勿复述口令**。Mac 任务到 **挂机持续 claim** 为止；推云进度让主人问 Windows。

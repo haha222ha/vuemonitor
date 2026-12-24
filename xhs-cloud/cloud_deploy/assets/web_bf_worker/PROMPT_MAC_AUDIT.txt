@@ -1,0 +1,118 @@
+【Mac 三机闭环 · 完整复核】落地页 https://channel.xhs365.cn/web-bf/worker
+权威：docs/三机推云闭环_对照修复与恢复手册.md · docs/Mac本地化采集_任务框架与日序.md · 本机唯一推云
+
+你是体检 Agent：只读检查 + 必要时 `--once` 试跑。禁止改 prefer/口令以外的配置、禁止要 PG/Cookie、禁止跑任何 publish/handoff/出报。禁止问主人 A/B/C。
+
+工作根目录按序找：
+1) ~/xhs-web-bf-worker
+2) ~/xhs-web-bf
+3) 本机含 `tools/web_bf_claim_worker.py` 的目录
+下文用 `$ROOT` 表示找到的根。
+
+════════════════════════════════════
+A. 设计对齐口径（报告开头必须复述）
+════════════════════════════════════
+| 层 | Mac 应做 | 不做（勿判故障） |
+| L1b 日本失败 | claim prefer 第一：`p05_jp_mac_assist` → 采详情 zip 回传 → **日本机 ingest-mac** | 不推 `/channel/stores/` |
+| L2/L3 商品详情 | `board_refresh_mac` / keep 清单本地采 / claim 兜底 → zip → **Windows apply 热库** | 不推 `/channel/board/` |
+| L1 笔记挂品 | 可选 launchd P0 本地清单；或领 hot_note 批 → zip | 不推 `/channel/notes/` |
+| 店铺列表翻页 | ❌ | 在 **Windows** `web_shop_list_hang` |
+| 写热库 / 周期出报 / handoff / `run_board_cloud_publish` | ❌ | **仅 Windows** |
+| zip `web-bf-result-upload` | ✅ = 交作业中转仓 | ≠ 看板推云 |
+
+prefer **必须**（与 bootstrap 一致）：
+`XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe`
+（第一位必须是 `p05_jp_mac_assist`；应含 `board_refresh_mac`；**禁止**只写裸 `board_refresh`。）
+
+════════════════════════════════════
+B. 逐项执行（贴关键输出，勿贴 Sync-Key）
+════════════════════════════════════
+## 1 目录与全量包 / heartbeat
+```bash
+ROOT="~/xhs-web-bf-worker"
+# 若缺文件：ROOT=$(find ~ -name web_bf_claim_worker.py 2>/dev/null | head -1 | xargs dirname | xargs dirname)
+test -f "$ROOT/tools/web_bf_claim_worker.py" && test -f "$ROOT/xhs_full_sold_fetch.py" && echo OK_PACK || echo MISSING_PACK
+test -f "$ROOT/PACK_VERSION.txt" && cat "$ROOT/PACK_VERSION.txt" || echo NO_VERSION
+grep -n "web-bf-heartbeat\|web_bf_worker_ckpt\|web-bf-resume" "$ROOT/tools/web_bf_claim_worker.py" | head -5
+```
+
+## 2 env + prefer 对齐（口令打码）
+```bash
+test -f "$ROOT/local_sync.env" || echo MISSING_ENV
+grep -E '^XHS_(CLOUD_API_URL|WEB_BF_WORKER_ID|WEB_BF_PREFER_MODES|WEB_STORE_BF_WORKERS|PROXY_MODE|LEAF_POOL_SIZE)=' "$ROOT/local_sync.env" | sed 's/SYNC_KEY=.*/SYNC_KEY=***/'
+grep -E 'XHS_PG_|DATABASE_URL|POSTGRES' "$ROOT/local_sync.env" 2>/dev/null && echo BAD_PG_KEYS || echo OK_NO_PG
+# prefer 硬检
+PREF=$(grep '^XHS_WEB_BF_PREFER_MODES=' "$ROOT/local_sync.env" | head -1 | cut -d= -f2-)
+echo "PREFER=$PREF"
+echo "$PREF" | grep -q '^p05_jp_mac_assist' && echo OK_JP_ASSIST_FIRST || echo BAD_JP_ASSIST_NOT_FIRST
+echo "$PREF" | grep -q 'board_refresh_mac' && echo OK_HAS_BOARD_REFRESH_MAC || echo BAD_MISSING_BOARD_REFRESH_MAC
+echo "$PREF" | grep -Eq '(^|,)board_refresh(,|$)' && echo WARN_BARE_BOARD_REFRESH || echo OK_NO_BARE_BOARD_REFRESH
+```
+
+## 3 禁止推云脚本存在性误用（有文件≠要跑；查进程）
+```bash
+ps aux | grep -E '[r]un_board_cloud_publish|[r]un_handoff_publish|[p]ublish_channel_board|[p]ublish_store_board|[g]en_cycle_report' || echo OK_NO_PUBLISH_PROCESS
+ls "$ROOT/tools/run_board_cloud_publish.py" 2>/dev/null && echo NOTE_SCRIPT_PRESENT_DO_NOT_RUN || echo OK_NO_PUBLISH_SCRIPT
+```
+
+## 4 LaunchAgent / claim 挂机
+```bash
+launchctl list 2>/dev/null | grep -i webbf || true
+ps aux | grep -E '[w]eb_bf_claim_worker|[w]eb_bf_worker_launch' || true
+ls -la "$ROOT/crawl_data/web_bf_worker_launchd."*.log 2>/dev/null | tail -3
+tail -50 "$ROOT/crawl_data/web_bf_worker_launchd.out.log" 2>/dev/null
+tail -30 "$ROOT/crawl_data/web_bf_worker_launchd.err.log" 2>/dev/null
+```
+
+## 5 可选：P0 / keep 本地定时（有则报 loaded；无则写「未装·若设计要装再补」）
+```bash
+launchctl list 2>/dev/null | grep -iE 'mac-local-p0|mac-local-keep|webbf.mac' || echo NO_LOCAL_P0_KEEP_LAUNCHD
+ls ~/Library/LaunchAgents/*webbf* 2>/dev/null || true
+```
+
+## 6 误跑店铺列表（应为空）
+```bash
+ps aux | grep -E '[w]eb_shop_list|[w]eb_bf_mac_shop_list' || echo OK_NO_SHOP_LIST_ON_MAC
+```
+
+## 7 claim 试跑（不长期占批；大批在采勿 kill）
+```bash
+cd "$ROOT" && python3 tools/web_bf_claim_worker.py --once 2>&1 | tee /tmp/mac_claim_once.txt | tail -100
+```
+解读：`queue_mode=p05_jp_mac_assist` 优先正常；`board_refresh_mac`/`p05_shop_probe`/`empty` 均可；出现 `board_refresh_win` = ❌ 抢 Win 轨。
+
+## 8 断点 / 近期 zip
+```bash
+ls -lt "$ROOT/crawl_data/web_bf_worker_ckpt" 2>/dev/null | head -6
+ls -lt "$ROOT/crawl_data" 2>/dev/null | grep -iE 'zip|upload|result' | head -10
+```
+
+## 9 云中转状态（勿打印 Key）
+```bash
+cd "$ROOT" && set -a && source local_sync.env 2>/dev/null && set +a
+python3 -c "from tools.web_bf_cloud_client import req; import json; print(json.dumps(req('GET','/api/v1/sync/web-bf-status'),ensure_ascii=False)[:800])" 2>&1 | head -30
+```
+
+════════════════════════════════════
+C. 输出报告（必须用此表，中文）
+════════════════════════════════════
+Markdown 表列：**检查项 | ✅/⚠️/❌ | 证据一行**
+
+1. 全量包 + heartbeat/ckpt/resume
+2. 无 PG / DATABASE 键
+3. prefer 日本失败置顶 + 含 board_refresh_mac + 无裸 board_refresh
+4. claim LaunchAgent / 进程在跑
+5. 日志近期 claim / heartbeat / upload
+6. 未跑店铺列表挂机
+7. 未跑 publish/handoff/出报进程
+8. `--once` queue_mode（是否 jp_assist / mac / empty）
+9. zip 回传链路（upload ok 或在采 progress）
+10. 可选 P0/keep launchd（有/无）
+11. **设计对齐总判**：Mac=只采交中转；推云归 Windows（写死一句）
+
+# 处置（仅 ❌）
+- 未挂机 / prefer 错 → 主人用落地页「Mac 全文提示词」重装；或只改 prefer 后 `python3 tools/web_bf_mac_bootstrap.py --install-hang`
+- 缺包 → https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224
+- 有 PG → 删键后 bootstrap
+- 正在采大批 → **禁止 kill**，只回报 batch_id/progress
+**禁止**在 Mac 上执行 `run_board_cloud_publish` / catchup / warm。推云进度让主人问 Windows。

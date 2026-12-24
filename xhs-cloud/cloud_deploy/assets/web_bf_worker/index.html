@@ -3,19 +3,17 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>三机协同 · Mac / B电 / 日本机</title>
+<title>Web 回填从机 · 本页配齐挂机</title>
 <style>
 :root { --bg:#0b1220; --card:#152033; --text:#e8eef8; --muted:#93a4bf; --acc:#3d8bfd; --ok:#3dd68c; --warn:#e6b84d; }
 * { box-sizing:border-box; }
 body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(1200px 600px at 10% -10%,#1a2b4a,transparent),linear-gradient(165deg,#0b1220,#121a2b 55%,#0b1220); color:var(--text); min-height:100vh; }
-main { max-width:880px; margin:0 auto; padding:36px 20px 80px; }
-h1 { font-size:1.35rem; margin:0 0 8px; }
-.sub { color:var(--muted); margin:0 0 18px; line-height:1.55; }
+main { max-width:820px; margin:0 auto; padding:36px 20px 80px; }
+h1 { font-size:1.5rem; margin:0 0 8px; }
+.sub { color:var(--muted); margin:0 0 20px; line-height:1.55; }
 .card { background:var(--card); border:1px solid #27364f; border-radius:16px; padding:18px 20px; margin:0 0 14px; }
 .card h2 { margin:0 0 8px; font-size:1.02rem; }
-.tabs { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
-.tab { border:1px solid #3a4d6a; background:#0d1420; color:var(--text); border-radius:999px; padding:8px 14px; font-weight:600; font-size:.88rem; cursor:pointer; }
-.tab.active { background:var(--acc); border-color:var(--acc); color:#fff; }
+.card p, .card li { color:var(--muted); line-height:1.55; font-size:.94rem; }
 .row { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
 a.btn, button.btn { appearance:none; border:0; border-radius:10px; padding:11px 16px; font-weight:600; font-size:.92rem; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:8px; color:inherit; }
 a.btn.primary, button.btn.primary { background:var(--acc); color:#fff; }
@@ -23,100 +21,306 @@ a.btn.ghost, button.btn.ghost { background:transparent; border:1px solid #3a4d6a
 .tag { display:inline-block; font-size:.72rem; color:var(--ok); border:1px solid #2a5a44; padding:2px 8px; border-radius:999px; margin-bottom:10px; }
 code { background:#0d1420; padding:2px 6px; border-radius:6px; font-size:.84rem; }
 .note { font-size:.84rem; color:var(--warn); margin-top:10px; }
+ol { padding-left:1.15rem; margin:6px 0 0; }
 .okline { color:var(--ok); font-size:.88rem; margin-top:8px; min-height:1.2em; }
 pre.box { margin:10px 0 0; padding:14px 16px; background:#0d1420; border:1px solid #27364f; border-radius:12px; color:#c9d7ef; font-size:.82rem; line-height:1.5; white-space:pre-wrap; word-break:break-word; max-height:420px; overflow:auto; }
-.grid { display:grid; grid-template-columns:1fr; gap:8px; color:var(--muted); font-size:.9rem; line-height:1.5; }
-@media (min-width:720px){ .grid { grid-template-columns:1fr 1fr 1fr; } }
-.grid b { color:var(--text); display:block; margin-bottom:4px; }
-.hidden { display:none !important; }
 </style>
 </head>
 <body>
 <main>
-  <div class="tag">三机协同 · 按页签复制提示词给对应机器的 Cursor</div>
-  <h1>Mac / B电 / 日本机 · 落地任务台</h1>
-  <p class="sub">主电脑只推清单 + apply。三台机器各干各的，不要串岗。香港云只中转队列与 zip。进度总览：<a href="/web-bf/ops" style="color:#3d8bfd">/web-bf/ops 中控台</a></p>
+  <div class="tag">Mac 唯一入口 · 全文提示词 · 只采不回推云</div>
+  <h1>Mac 采集从机 · Cursor 任务</h1>
+  <p class="sub"><strong>Mac 只做一件事：</strong>复制下方<strong>全文提示词</strong>到 Mac Cursor → Agent 自装/自挂/自领云队列采详情并 zip 回传。不推云、不连 PG、不要 Cookie。装过后提示词内 <code>curl | bash</code> 无参即可（读旧 env）。新机若无口令：Windows 运行 <code>python tools/emit_mac_setup_oneliner.py</code> 生成带口令的一条消息，或提示词里 Agent 只问一次口令。</p>
 
   <section class="card">
-    <h2>分工一览</h2>
-    <div class="grid">
-      <div><b>Mac</b>P0+keep 清单日更<br>日本失败 <code>p05_jp_mac_assist</code> 置顶<br>claim 兜底 mac 轨</div>
-      <div><b>B电</b>Windows 1×3 从机<br>prefer：<code>board_refresh_win</code><br>不抢日本失败 / keep</div>
-      <div><b>日本机</b>早晚班探针<br>handoff → Mac 补采<br>ingest → settle 推港</div>
+    <h2>① 复制到 Mac Cursor（全部任务在此一段）</h2>
+    <p>含：安装/升级、四轨领批说明、LaunchAgent 挂机、复核、故障恢复、禁止项。</p>
+    <pre class="box" id="promptMacBox">【Mac 采集从机 · 唯一 Cursor 任务 · 全文】落地页 https://channel.xhs365.cn/web-bf/worker
+
+你是 Mac 上**唯一**执行 Agent：自己开终端逐步跑完下面全部步骤，禁止 A/B/C、禁止长篇解释、禁止向主人科普 Key/PG/推云。
+
+# 一、宗旨（写死）
+- **Mac 只做**：云队列 claim → Web API 采集商品详情（及云端下发的探针/重点批）→ zip → `web-bf-result-upload`（**回传中转**，不是看板推云）。
+- **Windows 做**：zip apply 写热库、失败补采、出报、`run_handoff_publish_daemon` / `run_board_cloud_publish` 推 `/channel/*`。
+- **禁止 Mac**：PostgreSQL / 任意 `XHS_PG_*` / 出报 / handoff / publish / ingest 底账 / `web_bf_mac_shop_list_round` / `web_shop_list_hang` / Web Cookie / 店铺串行写库。
+
+# 二、Mac 要领的云任务类型（按 Windows 四轨串行自动切换，你只 claim+采）
+| 云 queue_mode | Mac 何时领到 | 做什么 |
+| p05_shop_probe | P0.5 当日圈未封 | 5.6 万虚品店 **1 店 1 品** 探针 |
+| hot_note_priority / user_watch / board_refresh | P0 窗口或 P1 大圈 | 重点清单或 ~31 万底库 **商品详情** |
+| board_refresh_mac | P1/P2 投批 | 同上，Mac 主采分片 |
+| missing_store | 补店字段批 | 详情/店字段采集（仍只 zip 回传） |
+**不领** `sold_stale`（Win 已改投 `board_refresh_mac`）。列表页翻店当前在 Windows，Mac 不要自启店铺队列。
+
+默认 prefer（写死，与 bootstrap / 三机清单一致）：
+`XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe`
+（**日本失败批置顶** → Mac 底库详情 → 探针残留；禁止用 `board_refresh` 裸键抢 Win 轨）。
+并发 **1 IP × 3**（`XHS_WEB_STORE_BF_WORKERS=3`）；`XHS_PROXY_MODE=leaf`。
+zip 上传 = **交本机 Windows 中转**，不是推 `/channel/board|stores|notes`（本机唯一推云）。
+
+# 三、安装 / 升级（必须先有代码与 env）
+工作根目录写死：**~/xhs-web-bf-worker**（`tools/web_bf_claim_worker.py` + `xhs_full_sold_fetch.py` 必须存在）。
+
+**路径 A · 已装过**（存在 `~/xhs-web-bf-worker/local_sync.env`）：
+```bash
+curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash
+```
+无参即可；脚本读旧 env，**禁止再问主人要 Key**。
+
+**路径 B · 新机**（无 env）：
+1) 若主人本条消息里已含 `curl … mac_auto_setup.sh` 与引号内口令 → **直接执行该 curl**。
+2) 否则 **只问一次**：「请粘贴主电脑给的云队列口令（一行）」，收到后执行：
+```bash
+curl -fsSL "https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh" | bash -s -- "口令"
+```
+3) 脚本会：下全量包 `https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224` → 解压到 ~/xhs-web-bf-worker → `python3 tools/web_bf_mac_bootstrap.py --set-sync-key … --install-hang`。
+
+**路径 C · 薄包/脚本过旧**（无 heartbeat/ckpt）：
+下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224 解压覆盖 ~/xhs-web-bf-worker，再跑路径 A。
+
+# 四、挂机（Mac 全部日常任务 = 这一件事）
+LaunchAgent 标签 `com.xhs.webbf.worker` 应跑：
+`tools/web_bf_worker_launch.sh --loop` → `python3 tools/web_bf_claim_worker.py --loop --sleep 30 --workers 3`
+
+若未 loaded：
+```bash
+cd ~/xhs-web-bf-worker &amp;&amp; python3 tools/web_bf_mac_bootstrap.py --install-hang
+launchctl list | grep -i webbf
+```
+
+采集中 **heartbeat 续租**；杀进程后必须用包内 **ckpt + web-bf-resume** 续采，禁止对僵尸批空打心跳。
+
+# 五、每次主人让你「对齐 / 复核」时你要自跑
+```bash
+launchctl list | grep -i webbf || true
+cd ~/xhs-web-bf-worker &amp;&amp; python3 tools/web_bf_claim_worker.py --once
+```
+- `claimed` 且在采 / 或 `empty`（队列暂空）= 正常。
+- 大批 **禁止 kill**；回报「在采 batch_id / progress」即可。
+- 若长期 `empty` 但 Windows 称有 pending：检查 env 口令、Leaf 代理、全量包版本（`PACK_VERSION.txt` 含 heartbeat,no_cookie,bootstrap）。
+
+# 六、故障恢复（仅 Mac 侧）
+1) 停旧心跳：`launchctl unload ~/Library/LaunchAgents/com.xhs.webbf.worker.plist`（路径以本机为准）。
+2) 用全量包覆盖 `claim_worker.py`（须含 `web-bf-heartbeat`、`web_bf_worker_ckpt`）。
+3) 路径 A 重装 hang → `--once` 必须能 claim 或 empty。
+4) **禁止**向主人要 PG/Cookie；**禁止**跑推云脚本。
+
+# 七、回报（完成任务即停）
+hostname、`XHS_WEB_BF_WORKER_ID`、LaunchAgent 是否 loaded、`--once` 摘要（batch_id / queue_mode / progress / empty）、是否在采。**勿复述口令**。Mac 任务到 **挂机持续 claim** 为止；推云进度让主人问 Windows。</pre>
+    <div class="row">
+      <button type="button" class="btn primary" id="copyPromptMac">复制 Mac 全文提示词</button>
+    </div>
+    <p class="okline" id="copyMsg"></p>
+  </section>
+
+  <section class="card">
+    <h2>①-b Mac 三机闭环 · 完整复核（复制到 Cursor 体检）</h2>
+    <p>对齐最新设计：日本失败置顶 prefer、只采 zip 交中转、禁止推云/PG；检查 claim 挂机、heartbeat、误跑店铺列表/publish。权威手册 <code>docs/三机推云闭环_对照修复与恢复手册.md</code>。</p>
+    <pre class="box" id="promptMacAuditBox">【Mac 三机闭环 · 完整复核】落地页 https://channel.xhs365.cn/web-bf/worker
+权威：docs/三机推云闭环_对照修复与恢复手册.md · docs/Mac本地化采集_任务框架与日序.md · 本机唯一推云
+
+你是体检 Agent：只读检查 + 必要时 `--once` 试跑。禁止改 prefer/口令以外的配置、禁止要 PG/Cookie、禁止跑任何 publish/handoff/出报。禁止问主人 A/B/C。
+
+工作根目录按序找：
+1) ~/xhs-web-bf-worker
+2) ~/xhs-web-bf
+3) 本机含 `tools/web_bf_claim_worker.py` 的目录
+下文用 `$ROOT` 表示找到的根。
+
+════════════════════════════════════
+A. 设计对齐口径（报告开头必须复述）
+════════════════════════════════════
+| 层 | Mac 应做 | 不做（勿判故障） |
+| L1b 日本失败 | claim prefer 第一：`p05_jp_mac_assist` → 采详情 zip 回传 → **日本机 ingest-mac** | 不推 `/channel/stores/` |
+| L2/L3 商品详情 | `board_refresh_mac` / keep 清单本地采 / claim 兜底 → zip → **Windows apply 热库** | 不推 `/channel/board/` |
+| L1 笔记挂品 | 可选 launchd P0 本地清单；或领 hot_note 批 → zip | 不推 `/channel/notes/` |
+| 店铺列表翻页 | ❌ | 在 **Windows** `web_shop_list_hang` |
+| 写热库 / 周期出报 / handoff / `run_board_cloud_publish` | ❌ | **仅 Windows** |
+| zip `web-bf-result-upload` | ✅ = 交作业中转仓 | ≠ 看板推云 |
+
+prefer **必须**（与 bootstrap 一致）：
+`XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe`
+（第一位必须是 `p05_jp_mac_assist`；应含 `board_refresh_mac`；**禁止**只写裸 `board_refresh`。）
+
+════════════════════════════════════
+B. 逐项执行（贴关键输出，勿贴 Sync-Key）
+════════════════════════════════════
+## 1 目录与全量包 / heartbeat
+```bash
+ROOT="~/xhs-web-bf-worker"
+# 若缺文件：ROOT=$(find ~ -name web_bf_claim_worker.py 2&gt;/dev/null | head -1 | xargs dirname | xargs dirname)
+test -f "$ROOT/tools/web_bf_claim_worker.py" &amp;&amp; test -f "$ROOT/xhs_full_sold_fetch.py" &amp;&amp; echo OK_PACK || echo MISSING_PACK
+test -f "$ROOT/PACK_VERSION.txt" &amp;&amp; cat "$ROOT/PACK_VERSION.txt" || echo NO_VERSION
+grep -n "web-bf-heartbeat\|web_bf_worker_ckpt\|web-bf-resume" "$ROOT/tools/web_bf_claim_worker.py" | head -5
+```
+
+## 2 env + prefer 对齐（口令打码）
+```bash
+test -f "$ROOT/local_sync.env" || echo MISSING_ENV
+grep -E '^XHS_(CLOUD_API_URL|WEB_BF_WORKER_ID|WEB_BF_PREFER_MODES|WEB_STORE_BF_WORKERS|PROXY_MODE|LEAF_POOL_SIZE)=' "$ROOT/local_sync.env" | sed 's/SYNC_KEY=.*/SYNC_KEY=***/'
+grep -E 'XHS_PG_|DATABASE_URL|POSTGRES' "$ROOT/local_sync.env" 2&gt;/dev/null &amp;&amp; echo BAD_PG_KEYS || echo OK_NO_PG
+# prefer 硬检
+PREF=$(grep '^XHS_WEB_BF_PREFER_MODES=' "$ROOT/local_sync.env" | head -1 | cut -d= -f2-)
+echo "PREFER=$PREF"
+echo "$PREF" | grep -q '^p05_jp_mac_assist' &amp;&amp; echo OK_JP_ASSIST_FIRST || echo BAD_JP_ASSIST_NOT_FIRST
+echo "$PREF" | grep -q 'board_refresh_mac' &amp;&amp; echo OK_HAS_BOARD_REFRESH_MAC || echo BAD_MISSING_BOARD_REFRESH_MAC
+echo "$PREF" | grep -Eq '(^|,)board_refresh(,|$)' &amp;&amp; echo WARN_BARE_BOARD_REFRESH || echo OK_NO_BARE_BOARD_REFRESH
+```
+
+## 3 禁止推云脚本存在性误用（有文件≠要跑；查进程）
+```bash
+ps aux | grep -E '[r]un_board_cloud_publish|[r]un_handoff_publish|[p]ublish_channel_board|[p]ublish_store_board|[g]en_cycle_report' || echo OK_NO_PUBLISH_PROCESS
+ls "$ROOT/tools/run_board_cloud_publish.py" 2&gt;/dev/null &amp;&amp; echo NOTE_SCRIPT_PRESENT_DO_NOT_RUN || echo OK_NO_PUBLISH_SCRIPT
+```
+
+## 4 LaunchAgent / claim 挂机
+```bash
+launchctl list 2&gt;/dev/null | grep -i webbf || true
+ps aux | grep -E '[w]eb_bf_claim_worker|[w]eb_bf_worker_launch' || true
+ls -la "$ROOT/crawl_data/web_bf_worker_launchd."*.log 2&gt;/dev/null | tail -3
+tail -50 "$ROOT/crawl_data/web_bf_worker_launchd.out.log" 2&gt;/dev/null
+tail -30 "$ROOT/crawl_data/web_bf_worker_launchd.err.log" 2&gt;/dev/null
+```
+
+## 5 可选：P0 / keep 本地定时（有则报 loaded；无则写「未装·若设计要装再补」）
+```bash
+launchctl list 2&gt;/dev/null | grep -iE 'mac-local-p0|mac-local-keep|webbf.mac' || echo NO_LOCAL_P0_KEEP_LAUNCHD
+ls ~/Library/LaunchAgents/*webbf* 2&gt;/dev/null || true
+```
+
+## 6 误跑店铺列表（应为空）
+```bash
+ps aux | grep -E '[w]eb_shop_list|[w]eb_bf_mac_shop_list' || echo OK_NO_SHOP_LIST_ON_MAC
+```
+
+## 7 claim 试跑（不长期占批；大批在采勿 kill）
+```bash
+cd "$ROOT" &amp;&amp; python3 tools/web_bf_claim_worker.py --once 2&gt;&amp;1 | tee /tmp/mac_claim_once.txt | tail -100
+```
+解读：`queue_mode=p05_jp_mac_assist` 优先正常；`board_refresh_mac`/`p05_shop_probe`/`empty` 均可；出现 `board_refresh_win` = ❌ 抢 Win 轨。
+
+## 8 断点 / 近期 zip
+```bash
+ls -lt "$ROOT/crawl_data/web_bf_worker_ckpt" 2&gt;/dev/null | head -6
+ls -lt "$ROOT/crawl_data" 2&gt;/dev/null | grep -iE 'zip|upload|result' | head -10
+```
+
+## 9 云中转状态（勿打印 Key）
+```bash
+cd "$ROOT" &amp;&amp; set -a &amp;&amp; source local_sync.env 2&gt;/dev/null &amp;&amp; set +a
+python3 -c "from tools.web_bf_cloud_client import req; import json; print(json.dumps(req('GET','/api/v1/sync/web-bf-status'),ensure_ascii=False)[:800])" 2&gt;&amp;1 | head -30
+```
+
+════════════════════════════════════
+C. 输出报告（必须用此表，中文）
+════════════════════════════════════
+Markdown 表列：**检查项 | ✅/⚠️/❌ | 证据一行**
+
+1. 全量包 + heartbeat/ckpt/resume
+2. 无 PG / DATABASE 键
+3. prefer 日本失败置顶 + 含 board_refresh_mac + 无裸 board_refresh
+4. claim LaunchAgent / 进程在跑
+5. 日志近期 claim / heartbeat / upload
+6. 未跑店铺列表挂机
+7. 未跑 publish/handoff/出报进程
+8. `--once` queue_mode（是否 jp_assist / mac / empty）
+9. zip 回传链路（upload ok 或在采 progress）
+10. 可选 P0/keep launchd（有/无）
+11. **设计对齐总判**：Mac=只采交中转；推云归 Windows（写死一句）
+
+# 处置（仅 ❌）
+- 未挂机 / prefer 错 → 主人用落地页「Mac 全文提示词」重装；或只改 prefer 后 `python3 tools/web_bf_mac_bootstrap.py --install-hang`
+- 缺包 → https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224
+- 有 PG → 删键后 bootstrap
+- 正在采大批 → **禁止 kill**，只回报 batch_id/progress
+**禁止**在 Mac 上执行 `run_board_cloud_publish` / catchup / warm。推云进度让主人问 Windows。</pre>
+    <div class="row">
+      <button type="button" class="btn primary" id="copyPromptMacAudit">复制 Mac 完整复核提示词</button>
+      <a class="btn ghost" href="/assets/web_bf_worker/PROMPT_MAC_AUDIT.txt?v=triad1224">下载 PROMPT_MAC_AUDIT.txt</a>
     </div>
   </section>
 
-  <div class="tabs" role="tablist">
-    <button type="button" class="tab active" data-role="mac">① Mac</button>
-    <button type="button" class="tab" data-role="b">② B电</button>
-    <button type="button" class="tab" data-role="jp">③ 日本机</button>
-  </div>
-
-  <section class="card" id="panel">
-    <h2 id="roleTitle">Mac · 当前任务</h2>
-    <p class="sub" id="roleHint" style="margin:0 0 8px"></p>
-    <pre class="box" id="promptBox">加载中…</pre>
+  <section class="card">
+    <h2>② 排障 · 手动下载全量包</h2>
+    <p>全量包含带 <code>heartbeat</code> 的 claim、api 采集、bootstrap、Win/Mac 挂机、PROMPT、env。新包根目录有 <code>PACK_VERSION.txt</code>（须含 <code>heartbeat,no_cookie,bootstrap</code>）；没有就重下，别用浏览器缓存旧 zip。</p>
     <div class="row">
-      <button type="button" class="btn primary" id="copyPrompt">复制完整提示词 → 贴进 Cursor</button>
-      <a class="btn ghost" id="promptLink" href="/assets/web_bf_worker/PROMPT_MAC.txt?v=tri1221">打开 PROMPT</a>
-      <a class="btn ghost" href="/web-bf/worker-pack-full.zip?v=tri1221">下载全量包</a>
+      <a class="btn ghost" href="/web-bf/worker-pack-full.zip?v=triad1224">下载全量包（排障用）</a>
+      <a class="btn ghost" href="/assets/web_bf_worker/pack_full.zip?v=triad1224">备用直链</a>
+      <a class="btn ghost" href="/assets/web_bf_worker/PACK_VERSION.txt">看包版本</a>
+      <a class="btn ghost" href="/assets/web_bf_worker/PROMPT_MAC.txt">下载 PROMPT_MAC.txt</a>
     </div>
-    <p class="okline" id="copyMsg"></p>
-    <p class="note" id="roleNote"></p>
+  </section>
+
+  <section class="card">
+    <h2>③ 铁律</h2>
+    <p>Mac 只 claim + zip 上传；写库 / 兜底 / 出报 / channel 推云仅在 <strong>Windows</strong>。</p>
+  </section>
+
+  <section class="card">
+    <h2>④ Windows 从机 / 维护（Mac 勿复制）</h2>
+    <p>仅 Win 备用；<strong>Mac 禁止复制本框</strong>（内含已废止的 PG/店铺串行文案）。</p>
+    <pre class="box" id="promptBox">【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库主库写、禁止 workers&gt;3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。
+
+【Mac 用户注意】禁止读本段旧任务。Mac 只复制落地页「Mac 全自动提示词」（零 PG），勿要数据库、勿跑店铺串行。
+
+【兜底·杀进程丢 ID 续采】若刚被 --install-hang 杀掉旧进程、或大批卡在「已领取无载荷」：
+R0) 立刻停掉旧挂机（LaunchAgent/launchctl/正在跑的 claim_worker --loop），禁止再对旧批打 web-bf-heartbeat。
+R1) 下载全量包 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211 并解压，用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件。
+R2) 自检：脚本内必须有 web-bf-heartbeat、web_bf_worker_ckpt、web-bf-resume；没有则重下包。
+R3) python3 tools/web_bf_worker_bootstrap.py --install-hang --once ，再挂 --loop / LaunchAgent。
+R4) 应能 claim 到上表两批之一（或 resume 同 worker）。claim 后必须立刻有 ckpt。
+R5) 回报：是否已停旧心跳、包版本、claimed batch_id、ckpt、是否在采。勿写 Sync-Key。
+
+强制顺序（日常新机 / 跳步否决）：
+0) 【心跳租约 + 断点硬门】打开 tools/web_bf_claim_worker.py：
+   - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。
+   - 必须能搜到 web_bf_worker_ckpt 与 web-bf-resume（杀进程后续采，禁止只靠内存里的 goods_ids）。
+   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211
+     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件，再继续。
+   - 旧脚本不会心跳/不断点；2万批杀进程会丢 ID → 禁止用旧脚本 --loop。
+1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。
+2) 有则读 CURSOR_HANDOFF.md。
+3) 跑：python3 tools/web_bf_worker_bootstrap.py
+   - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。
+   - env_ready=false → 白话只问一次：请粘贴云端 Sync-Key（不是小红书 Cookie；主电脑/运维给）。
+4) 用户贴来 Sync-Key 后立刻执行：
+   python3 tools/web_bf_worker_bootstrap.py --set-sync-key "用户的KEY" --install-hang --once
+   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-&lt;主机名&gt;；装 Mac LaunchAgent；试领一批。）
+5) 若 local_sync.env 已有 Sync-Key：先停旧挂机（若需升级脚本），再
+   python3 tools/web_bf_worker_bootstrap.py --install-hang --once
+   然后确保 --loop / LaunchAgent 跑的是新 claim_worker。
+6) 验收：
+   - claimed=1 且 upload ok，或 empty/队列空也算通；
+   - 今日有货时应领到 wbf-20261211-180117-* 或 wbf-20261211-180127-*；
+   - 有货时输出里应出现 lease_mode=heartbeat（或 heartbeat 字段）；大批次不得再只靠 2h 墙钟租约；
+   - 大批 claim 后必须有 crawl_data/web_bf_worker_ckpt/ 断点。
+   回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。
+
+禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat/无断点的旧 claim_worker 挂 2万批；杀进程后不换 ckpt 包却空转 heartbeat；在 Windows 热库主电脑上冒充 Mac 从机 claim。
+</pre>
+    <div class="row">
+      <button type="button" class="btn ghost" id="copyPrompt">复制完整提示词</button>
+    </div>
+    <p class="note">以下仅供 Windows；Mac 用户忽略。</p>
   </section>
 </main>
 <script>
-const ROLES = {
-  mac: {
-    title: "Mac · 日本失败 prefer + keep 验收",
-    hint: "prefer 必须第一位 p05_jp_mac_assist；再跑 keep --pull-only。",
-    file: "/assets/web_bf_worker/PROMPT_MAC.txt?v=tri1221",
-    note: "验收：grep 见 p05_jp_mac_assist；keep pull≈31万；claim --once 不报错。"
-  },
-  b: {
-    title: "B电 · Windows 从机 1×3",
-    hint: "WORKER_ID=web-bf-B；prefer=board_refresh_win,p05_shop_probe。",
-    file: "/assets/web_bf_worker/PROMPT_B.txt?v=tri1221",
-    note: "验收：--once claimed/empty；勿领 board_refresh_mac / p05_jp_mac_assist。"
-  },
-  jp: {
-    title: "日本机 · 早晚班 + handoff",
-    hint: "morning-handoff → ingest-mac → evening-retry → final-settle。",
-    file: "/assets/web_bf_worker/PROMPT_JP.txt?v=tri1221",
-    note: "验收：云上出现 p05_jp_mac_assist（有失败时）；settle 推港。"
-  }
-};
-let cur = "mac";
-let promptText = "";
-async function loadRole(role) {
-  cur = role;
-  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.role === role));
-  const meta = ROLES[role];
-  document.getElementById("roleTitle").textContent = meta.title;
-  document.getElementById("roleHint").textContent = meta.hint;
-  document.getElementById("roleNote").textContent = meta.note;
-  document.getElementById("promptLink").href = meta.file;
-  document.getElementById("promptBox").textContent = "加载中…";
+const PROMPT = "【Web回填从机·全自动配置】你是从机配置执行官。目标：本机可 claim 领任务 + 1×3 api 挂机采集并上传 zip。大批次租约=采完上传才结束（采集中 heartbeat 续租），禁止靠开跑钟点死掐。禁止连热库主库写、禁止 workers>3、禁止多IP默认、禁止密钥进git、禁止问A/B/C、禁止向用户要 Web Cookie（生产 api 挂机不需要 Cookie）。提示词来自落地页 https://channel.xhs365.cn/web-bf/worker 正文，不要打开 cursor.com 深链。\n\n【Mac 用户注意】禁止读本段旧任务。Mac 只复制落地页「Mac 全自动提示词」（零 PG），勿要数据库、勿跑店铺串行。\n\n【兜底·杀进程丢 ID 续采】若刚被 --install-hang 杀掉旧进程、或大批卡在「已领取无载荷」：\nR0) 立刻停掉旧挂机（LaunchAgent/launchctl/正在跑的 claim_worker --loop），禁止再对旧批打 web-bf-heartbeat。\nR1) 下载全量包 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211 并解压，用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件。\nR2) 自检：脚本内必须有 web-bf-heartbeat、web_bf_worker_ckpt、web-bf-resume；没有则重下包。\nR3) python3 tools/web_bf_worker_bootstrap.py --install-hang --once ，再挂 --loop / LaunchAgent。\nR4) 应能 claim 到上表两批之一（或 resume 同 worker）。claim 后必须立刻有 ckpt。\nR5) 回报：是否已停旧心跳、包版本、claimed batch_id、ckpt、是否在采。勿写 Sync-Key。\n\n强制顺序（日常新机 / 跳步否决）：\n0) 【心跳租约 + 断点硬门】打开 tools/web_bf_claim_worker.py：\n   - 必须能搜到 web-bf-heartbeat 与 HEARTBEAT_EVERY_SEC / _Heartbeat。\n   - 必须能搜到 web_bf_worker_ckpt 与 web-bf-resume（杀进程后续采，禁止只靠内存里的 goods_ids）。\n   - 没有 → 立刻下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=miss1211\n     解压后用包内 tools/web_bf_claim_worker.py 覆盖本机同名文件，再继续。\n   - 旧脚本不会心跳/不断点；2万批杀进程会丢 ID → 禁止用旧脚本 --loop。\n1) 检测工作区：若无 tools/web_bf_claim_worker.py 或无 xhs_full_sold_fetch.py，则是薄包/错目录。立刻下全量包解压，用本 IDE 打开该根目录后从本步重来。旧包若仍报「缺少 Web Cookie」必须换新全量包。\n2) 有则读 CURSOR_HANDOFF.md。\n3) 跑：python3 tools/web_bf_worker_bootstrap.py\n   - pack_kind=thin_or_incomplete → 必须换全量包，禁止 claim。\n   - env_ready=false → 白话只问一次：请粘贴云端 Sync-Key（不是小红书 Cookie；主电脑/运维给）。\n4) 用户贴来 Sync-Key 后立刻执行：\n   python3 tools/web_bf_worker_bootstrap.py --set-sync-key \"用户的KEY\" --install-hang --once\n   （写死 API=https://channel.xhs365.cn、leaf×1、workers=3、worker_id=web-bf-<主机名>；装 Mac LaunchAgent；试领一批。）\n5) 若 local_sync.env 已有 Sync-Key：先停旧挂机（若需升级脚本），再\n   python3 tools/web_bf_worker_bootstrap.py --install-hang --once\n   然后确保 --loop / LaunchAgent 跑的是新 claim_worker。\n6) 验收：\n   - claimed=1 且 upload ok，或 empty/队列空也算通；\n   - 今日有货时应领到 wbf-20261211-180117-* 或 wbf-20261211-180127-*；\n   - 有货时输出里应出现 lease_mode=heartbeat（或 heartbeat 字段）；大批次不得再只靠 2h 墙钟租约；\n   - 大批 claim 后必须有 crawl_data/web_bf_worker_ckpt/ 断点。\n   回报摘要 + 挂机启停。勿把完整 Sync-Key 写进聊天总结。\n\n禁止：要 Cookie；发明密钥；拷狗急conf；云上采集；只改文档不跑 bootstrap；引导用户点 cursor.com 深链；用无 heartbeat/无断点的旧 claim_worker 挂 2万批；杀进程后不换 ckpt 包却空转 heartbeat；在 Windows 热库主电脑上冒充 Mac 从机 claim。\n";
+const PROMPT_MAC = "【Mac 采集从机 · 唯一 Cursor 任务 · 全文】落地页 https://channel.xhs365.cn/web-bf/worker\n\n你是 Mac 上**唯一**执行 Agent：自己开终端逐步跑完下面全部步骤，禁止 A/B/C、禁止长篇解释、禁止向主人科普 Key/PG/推云。\n\n# 一、宗旨（写死）\n- **Mac 只做**：云队列 claim → Web API 采集商品详情（及云端下发的探针/重点批）→ zip → `web-bf-result-upload`（**回传中转**，不是看板推云）。\n- **Windows 做**：zip apply 写热库、失败补采、出报、`run_handoff_publish_daemon` / `run_board_cloud_publish` 推 `/channel/*`。\n- **禁止 Mac**：PostgreSQL / 任意 `XHS_PG_*` / 出报 / handoff / publish / ingest 底账 / `web_bf_mac_shop_list_round` / `web_shop_list_hang` / Web Cookie / 店铺串行写库。\n\n# 二、Mac 要领的云任务类型（按 Windows 四轨串行自动切换，你只 claim+采）\n| 云 queue_mode | Mac 何时领到 | 做什么 |\n| p05_shop_probe | P0.5 当日圈未封 | 5.6 万虚品店 **1 店 1 品** 探针 |\n| hot_note_priority / user_watch / board_refresh | P0 窗口或 P1 大圈 | 重点清单或 ~31 万底库 **商品详情** |\n| board_refresh_mac | P1/P2 投批 | 同上，Mac 主采分片 |\n| missing_store | 补店字段批 | 详情/店字段采集（仍只 zip 回传） |\n**不领** `sold_stale`（Win 已改投 `board_refresh_mac`）。列表页翻店当前在 Windows，Mac 不要自启店铺队列。\n\n默认 prefer（写死，与 bootstrap / 三机清单一致）：\n`XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe`\n（**日本失败批置顶** → Mac 底库详情 → 探针残留；禁止用 `board_refresh` 裸键抢 Win 轨）。\n并发 **1 IP × 3**（`XHS_WEB_STORE_BF_WORKERS=3`）；`XHS_PROXY_MODE=leaf`。\nzip 上传 = **交本机 Windows 中转**，不是推 `/channel/board|stores|notes`（本机唯一推云）。\n\n# 三、安装 / 升级（必须先有代码与 env）\n工作根目录写死：**~/xhs-web-bf-worker**（`tools/web_bf_claim_worker.py` + `xhs_full_sold_fetch.py` 必须存在）。\n\n**路径 A · 已装过**（存在 `~/xhs-web-bf-worker/local_sync.env`）：\n```bash\ncurl -fsSL \"https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh\" | bash\n```\n无参即可；脚本读旧 env，**禁止再问主人要 Key**。\n\n**路径 B · 新机**（无 env）：\n1) 若主人本条消息里已含 `curl … mac_auto_setup.sh` 与引号内口令 → **直接执行该 curl**。\n2) 否则 **只问一次**：「请粘贴主电脑给的云队列口令（一行）」，收到后执行：\n```bash\ncurl -fsSL \"https://channel.xhs365.cn/assets/web_bf_worker/mac_auto_setup.sh\" | bash -s -- \"口令\"\n```\n3) 脚本会：下全量包 `https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224` → 解压到 ~/xhs-web-bf-worker → `python3 tools/web_bf_mac_bootstrap.py --set-sync-key … --install-hang`。\n\n**路径 C · 薄包/脚本过旧**（无 heartbeat/ckpt）：\n下载 https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224 解压覆盖 ~/xhs-web-bf-worker，再跑路径 A。\n\n# 四、挂机（Mac 全部日常任务 = 这一件事）\nLaunchAgent 标签 `com.xhs.webbf.worker` 应跑：\n`tools/web_bf_worker_launch.sh --loop` → `python3 tools/web_bf_claim_worker.py --loop --sleep 30 --workers 3`\n\n若未 loaded：\n```bash\ncd ~/xhs-web-bf-worker && python3 tools/web_bf_mac_bootstrap.py --install-hang\nlaunchctl list | grep -i webbf\n```\n\n采集中 **heartbeat 续租**；杀进程后必须用包内 **ckpt + web-bf-resume** 续采，禁止对僵尸批空打心跳。\n\n# 五、每次主人让你「对齐 / 复核」时你要自跑\n```bash\nlaunchctl list | grep -i webbf || true\ncd ~/xhs-web-bf-worker && python3 tools/web_bf_claim_worker.py --once\n```\n- `claimed` 且在采 / 或 `empty`（队列暂空）= 正常。\n- 大批 **禁止 kill**；回报「在采 batch_id / progress」即可。\n- 若长期 `empty` 但 Windows 称有 pending：检查 env 口令、Leaf 代理、全量包版本（`PACK_VERSION.txt` 含 heartbeat,no_cookie,bootstrap）。\n\n# 六、故障恢复（仅 Mac 侧）\n1) 停旧心跳：`launchctl unload ~/Library/LaunchAgents/com.xhs.webbf.worker.plist`（路径以本机为准）。\n2) 用全量包覆盖 `claim_worker.py`（须含 `web-bf-heartbeat`、`web_bf_worker_ckpt`）。\n3) 路径 A 重装 hang → `--once` 必须能 claim 或 empty。\n4) **禁止**向主人要 PG/Cookie；**禁止**跑推云脚本。\n\n# 七、回报（完成任务即停）\nhostname、`XHS_WEB_BF_WORKER_ID`、LaunchAgent 是否 loaded、`--once` 摘要（batch_id / queue_mode / progress / empty）、是否在采。**勿复述口令**。Mac 任务到 **挂机持续 claim** 为止；推云进度让主人问 Windows。";
+const PROMPT_MAC_AUDIT = "【Mac 三机闭环 · 完整复核】落地页 https://channel.xhs365.cn/web-bf/worker\n权威：docs/三机推云闭环_对照修复与恢复手册.md · docs/Mac本地化采集_任务框架与日序.md · 本机唯一推云\n\n你是体检 Agent：只读检查 + 必要时 `--once` 试跑。禁止改 prefer/口令以外的配置、禁止要 PG/Cookie、禁止跑任何 publish/handoff/出报。禁止问主人 A/B/C。\n\n工作根目录按序找：\n1) ~/xhs-web-bf-worker\n2) ~/xhs-web-bf\n3) 本机含 `tools/web_bf_claim_worker.py` 的目录\n下文用 `$ROOT` 表示找到的根。\n\n════════════════════════════════════\nA. 设计对齐口径（报告开头必须复述）\n════════════════════════════════════\n| 层 | Mac 应做 | 不做（勿判故障） |\n| L1b 日本失败 | claim prefer 第一：`p05_jp_mac_assist` → 采详情 zip 回传 → **日本机 ingest-mac** | 不推 `/channel/stores/` |\n| L2/L3 商品详情 | `board_refresh_mac` / keep 清单本地采 / claim 兜底 → zip → **Windows apply 热库** | 不推 `/channel/board/` |\n| L1 笔记挂品 | 可选 launchd P0 本地清单；或领 hot_note 批 → zip | 不推 `/channel/notes/` |\n| 店铺列表翻页 | ❌ | 在 **Windows** `web_shop_list_hang` |\n| 写热库 / 周期出报 / handoff / `run_board_cloud_publish` | ❌ | **仅 Windows** |\n| zip `web-bf-result-upload` | ✅ = 交作业中转仓 | ≠ 看板推云 |\n\nprefer **必须**（与 bootstrap 一致）：\n`XHS_WEB_BF_PREFER_MODES=p05_jp_mac_assist,board_refresh_mac,p05_shop_probe`\n（第一位必须是 `p05_jp_mac_assist`；应含 `board_refresh_mac`；**禁止**只写裸 `board_refresh`。）\n\n════════════════════════════════════\nB. 逐项执行（贴关键输出，勿贴 Sync-Key）\n════════════════════════════════════\n## 1 目录与全量包 / heartbeat\n```bash\nROOT=\"~/xhs-web-bf-worker\"\n# 若缺文件：ROOT=$(find ~ -name web_bf_claim_worker.py 2>/dev/null | head -1 | xargs dirname | xargs dirname)\ntest -f \"$ROOT/tools/web_bf_claim_worker.py\" && test -f \"$ROOT/xhs_full_sold_fetch.py\" && echo OK_PACK || echo MISSING_PACK\ntest -f \"$ROOT/PACK_VERSION.txt\" && cat \"$ROOT/PACK_VERSION.txt\" || echo NO_VERSION\ngrep -n \"web-bf-heartbeat\\|web_bf_worker_ckpt\\|web-bf-resume\" \"$ROOT/tools/web_bf_claim_worker.py\" | head -5\n```\n\n## 2 env + prefer 对齐（口令打码）\n```bash\ntest -f \"$ROOT/local_sync.env\" || echo MISSING_ENV\ngrep -E '^XHS_(CLOUD_API_URL|WEB_BF_WORKER_ID|WEB_BF_PREFER_MODES|WEB_STORE_BF_WORKERS|PROXY_MODE|LEAF_POOL_SIZE)=' \"$ROOT/local_sync.env\" | sed 's/SYNC_KEY=.*/SYNC_KEY=***/'\ngrep -E 'XHS_PG_|DATABASE_URL|POSTGRES' \"$ROOT/local_sync.env\" 2>/dev/null && echo BAD_PG_KEYS || echo OK_NO_PG\n# prefer 硬检\nPREF=$(grep '^XHS_WEB_BF_PREFER_MODES=' \"$ROOT/local_sync.env\" | head -1 | cut -d= -f2-)\necho \"PREFER=$PREF\"\necho \"$PREF\" | grep -q '^p05_jp_mac_assist' && echo OK_JP_ASSIST_FIRST || echo BAD_JP_ASSIST_NOT_FIRST\necho \"$PREF\" | grep -q 'board_refresh_mac' && echo OK_HAS_BOARD_REFRESH_MAC || echo BAD_MISSING_BOARD_REFRESH_MAC\necho \"$PREF\" | grep -Eq '(^|,)board_refresh(,|$)' && echo WARN_BARE_BOARD_REFRESH || echo OK_NO_BARE_BOARD_REFRESH\n```\n\n## 3 禁止推云脚本存在性误用（有文件≠要跑；查进程）\n```bash\nps aux | grep -E '[r]un_board_cloud_publish|[r]un_handoff_publish|[p]ublish_channel_board|[p]ublish_store_board|[g]en_cycle_report' || echo OK_NO_PUBLISH_PROCESS\nls \"$ROOT/tools/run_board_cloud_publish.py\" 2>/dev/null && echo NOTE_SCRIPT_PRESENT_DO_NOT_RUN || echo OK_NO_PUBLISH_SCRIPT\n```\n\n## 4 LaunchAgent / claim 挂机\n```bash\nlaunchctl list 2>/dev/null | grep -i webbf || true\nps aux | grep -E '[w]eb_bf_claim_worker|[w]eb_bf_worker_launch' || true\nls -la \"$ROOT/crawl_data/web_bf_worker_launchd.\"*.log 2>/dev/null | tail -3\ntail -50 \"$ROOT/crawl_data/web_bf_worker_launchd.out.log\" 2>/dev/null\ntail -30 \"$ROOT/crawl_data/web_bf_worker_launchd.err.log\" 2>/dev/null\n```\n\n## 5 可选：P0 / keep 本地定时（有则报 loaded；无则写「未装·若设计要装再补」）\n```bash\nlaunchctl list 2>/dev/null | grep -iE 'mac-local-p0|mac-local-keep|webbf.mac' || echo NO_LOCAL_P0_KEEP_LAUNCHD\nls ~/Library/LaunchAgents/*webbf* 2>/dev/null || true\n```\n\n## 6 误跑店铺列表（应为空）\n```bash\nps aux | grep -E '[w]eb_shop_list|[w]eb_bf_mac_shop_list' || echo OK_NO_SHOP_LIST_ON_MAC\n```\n\n## 7 claim 试跑（不长期占批；大批在采勿 kill）\n```bash\ncd \"$ROOT\" && python3 tools/web_bf_claim_worker.py --once 2>&1 | tee /tmp/mac_claim_once.txt | tail -100\n```\n解读：`queue_mode=p05_jp_mac_assist` 优先正常；`board_refresh_mac`/`p05_shop_probe`/`empty` 均可；出现 `board_refresh_win` = ❌ 抢 Win 轨。\n\n## 8 断点 / 近期 zip\n```bash\nls -lt \"$ROOT/crawl_data/web_bf_worker_ckpt\" 2>/dev/null | head -6\nls -lt \"$ROOT/crawl_data\" 2>/dev/null | grep -iE 'zip|upload|result' | head -10\n```\n\n## 9 云中转状态（勿打印 Key）\n```bash\ncd \"$ROOT\" && set -a && source local_sync.env 2>/dev/null && set +a\npython3 -c \"from tools.web_bf_cloud_client import req; import json; print(json.dumps(req('GET','/api/v1/sync/web-bf-status'),ensure_ascii=False)[:800])\" 2>&1 | head -30\n```\n\n════════════════════════════════════\nC. 输出报告（必须用此表，中文）\n════════════════════════════════════\nMarkdown 表列：**检查项 | ✅/⚠️/❌ | 证据一行**\n\n1. 全量包 + heartbeat/ckpt/resume\n2. 无 PG / DATABASE 键\n3. prefer 日本失败置顶 + 含 board_refresh_mac + 无裸 board_refresh\n4. claim LaunchAgent / 进程在跑\n5. 日志近期 claim / heartbeat / upload\n6. 未跑店铺列表挂机\n7. 未跑 publish/handoff/出报进程\n8. `--once` queue_mode（是否 jp_assist / mac / empty）\n9. zip 回传链路（upload ok 或在采 progress）\n10. 可选 P0/keep launchd（有/无）\n11. **设计对齐总判**：Mac=只采交中转；推云归 Windows（写死一句）\n\n# 处置（仅 ❌）\n- 未挂机 / prefer 错 → 主人用落地页「Mac 全文提示词」重装；或只改 prefer 后 `python3 tools/web_bf_mac_bootstrap.py --install-hang`\n- 缺包 → https://channel.xhs365.cn/web-bf/worker-pack-full.zip?v=triad1224\n- 有 PG → 删键后 bootstrap\n- 正在采大批 → **禁止 kill**，只回报 batch_id/progress\n**禁止**在 Mac 上执行 `run_board_cloud_publish` / catchup / warm。推云进度让主人问 Windows。";
+const ENV = "XHS_CLOUD_API_URL=https://channel.xhs365.cn\nXHS_CLOUD_SYNC_KEY=\nXHS_WEB_BF_WORKER_ID=web-bf-<主机名>\nXHS_PROXY_MODE=leaf\nXHS_LEAF_POOL_SIZE=1\nXHS_WEB_STORE_BF_WORKERS=3\n";
+async function copyText(text, okMsg) {
+  const msg = document.getElementById('copyMsg');
   try {
-    const t = await (await fetch(meta.file)).text();
-    promptText = t;
-    document.getElementById("promptBox").textContent = t;
+    await navigator.clipboard.writeText(text);
+    msg.textContent = okMsg;
   } catch (e) {
-    promptText = "";
-    document.getElementById("promptBox").textContent = "加载失败，请点「打开 PROMPT」。";
+    msg.textContent = '复制失败：请手动全选上方文本框。';
   }
 }
-document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => loadRole(btn.dataset.role)));
-document.getElementById("copyPrompt").onclick = async () => {
-  const msg = document.getElementById("copyMsg");
-  try {
-    await navigator.clipboard.writeText(promptText || document.getElementById("promptBox").textContent);
-    msg.textContent = "已复制 → 贴进对应机器的 Cursor";
-  } catch (e) {
-    msg.textContent = "复制失败：请手动全选。";
-  }
-};
-loadRole("mac");
+document.getElementById('copyPromptMac').onclick = () => copyText(PROMPT_MAC, '已复制 Mac 全文提示词（全部任务）。');
+document.getElementById('copyPromptMacAudit').onclick = () => copyText(PROMPT_MAC_AUDIT, '已复制 Mac 复核提示词。');
+document.getElementById('copyPrompt').onclick = () => copyText(PROMPT, '已复制 Windows 提示词。');
 </script>
 </body>
 </html>
